@@ -1,18 +1,15 @@
-# Phase 03D.4O — Pack acceptance readiness (read-only)
+# OBA Cookies — Phase 03D.4Q rebuilt
 
-Adds `GET /crew/giraffe-packs/acceptance-readiness` to the main Worker. Requires an authenticated Crew session with `inventory.view`. No D1 migration, stock changes, Square operations, payment attempts, or checkout activation.
+Only changed site/Worker files are included.
 
-## Deploy
+1. Back up the current `oba-checkout` Worker; merge `oba-checkout/worker.js` with the deployed Worker if the deployment is newer than this uploaded repository. Do not replace newer live changes blindly.
+2. In Cloudflare main Worker Bindings, keep `OBA_DB` on production `oba-orders`; add `OBA_ACCEPTANCE_DB` on separate `oba-orders-staging`, and manually verify the **database IDs differ**.
+3. Keep `ENABLE_GIRAFFE_PACK_CHECKOUT=false`, Square environment Sandbox.
+4. Deploy the updated Worker and add `crew/giraffe-pack-acceptance.html` in GitHub.
+5. As Owner, open `/crew/giraffe-pack-acceptance.html` and click Check isolation. Read-only route: `GET /crew/giraffe-packs/acceptance-isolation`.
 
-Compare `oba-checkout/worker.js` against the **current deployed Worker** before merging. The uploaded repository may lag deployed edits; do not overwrite them. Deploy merged Worker only.
+This update performs **no transactions**, does not verify payment integration, and cannot by itself guarantee database isolation. It checks a known staging test drop and a known production Sandbox checkout record to detect a likely wrong binding, then fails closed if the markers do not match the expected databases.
 
-## Test
+The read-only query requires the `inventory_drops` and `checkout_attempts` tables in acceptance DB. If absent, it returns blocked.
 
-From an authorized Crew browser session, request:
-`https://api.ollysbakedassortments.com/crew/giraffe-packs/acceptance-readiness`
-
-An unauthenticated request should return 401. Authenticated Crew requests receive all weekly drop candidates, per-flavor stock, classification/publication blockers, and the active individual-cookie checkout drop. A draft weekly drop, unapproved flavor, or insufficient Online stock correctly fails the readiness conditions.
-
-**This does not permit Giraffe Pack payment.** Leave `ENABLE_GIRAFFE_PACK_CHECKOUT` disabled on production. Do not turn it on to run a publicly accessible Sandbox payment. Test true payment path only in a separate isolated Sandbox-bound deployment after the drop and pricing blockers are resolved.
-
-No SQL migration. Existing $23 paid-but-unreconciled Sandbox case remains separate.
+No SQL migrations. The main production Worker remains the checkout implementation source; it is not replaced with the old staging Worker.
