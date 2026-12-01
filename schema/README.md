@@ -1,1 +1,1 @@
-Phase 03D.4Q: no SQL changes. Existing production and staging schemas are unchanged. The new endpoint checks known staging and production markers read-only. These checks are not proof of distinct D1 bindings: compare Cloudflare database IDs manually.
+No schema changes. No SQL required.
