@@ -1,0 +1,88 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pack Acceptance | OBA Cookie Crew</title><link rel="stylesheet" href="/crew/crew.css"><style>main{max-width:790px;margin:34px auto;padding:20px}.panel{background:white;border:1px solid #dcd0c2;border-radius:16px;padding:24px}.muted{color:#6d5a4b}button{border:0;border-radius:8px;background:#67351c;color:white;padding:12px;margin:5px;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f1ec;padding:16px;border-radius:10px}code{overflow-wrap:anywhere}</style></head><body><main><a href="/crew/dashboard.html">← Crew Dashboard</a><section class="panel"><h1>Giraffe Pack acceptance</h1><p>Owner-only isolated reservation testing. Production Giraffe Pack checkout stays disabled.</p><button id="isolation">Check isolation</button><button id="stock">Inspect acceptance stock</button><button id="prepare">Prepare synthetic stock</button><button id="hold">Create isolated Lil hold</button><button id="release">Release test hold</button><button id="pay">Execute $11 Sandbox payment</button><label for="lookup">Inspect an acceptance reservation ID (read-only)</label><input id="lookup" placeholder="Reservation UUID" autocomplete="off" spellcheck="false" style="display:block;width:100%;max-width:540px;margin:8px 0;padding:10px;border:1px solid #dcd0c2;border-radius:8px"><button id="inspect">Inspect transaction</button><p id="status" role="status">Authenticating…</p><pre id="result" hidden></pre><p class="muted">Synthetic test stock is not real stock. Only prepare once, with an empty test drop. A test hold does not process a payment. The expected pack total is $10 plus $1 per Specialty cookie; this test does not certify product publication or price approval. Release a hold before the next test. The payment action requires the separate ENABLE_OWNER_PACK_PAYMENT_ACCEPTANCE switch. Square Sandbox test nonce is used; production webhook ignores acceptance-tagged payments. If a payment becomes uncertain, do not create another hold: inspect Square and the acceptance checkout attempt first.</p></section></main><script src="/crew/crew-core.js"></script><script src="/crew/crew-auth.js"></script><script>
+(async()=>{
+  'use strict';
+  const api='https://api.ollysbakedassortments.com/crew/giraffe-packs/';
+  const ids=['isolation','stock','prepare','hold','release','pay','inspect'];
+  const controls=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
+  const status=document.getElementById('status');
+  const out=document.getElementById('result');
+  const lookup=document.getElementById('lookup');
+  let reservationId=null;
+  let paymentAttemptedInSession=false;
+  let lastPaymentUncertain=false;
+  let busy=false;
+  function redraw(){
+    for(const id of ids)controls[id].disabled=busy;
+    controls.release.disabled=busy||!reservationId||paymentAttemptedInSession;
+    controls.pay.disabled=busy||!reservationId||paymentAttemptedInSession;
+    // After payment uncertainty, avoid accidental creation of another hold in this session.
+    controls.hold.disabled=busy||lastPaymentUncertain;
+  }
+  for(const id of ids)controls[id].disabled=true;
+  let session;
+  try{session=await window.OBA_CREW_AUTH.requireCrewSession()}
+  catch(e){status.textContent='Crew session unavailable';return}
+  if(String(session?.user?.role||'').toLowerCase()!=='owner'){
+    status.textContent='Owner access required';return;
+  }
+  redraw();
+  status.textContent='Owner authenticated. Acceptance inventory is isolated.';
+  async function send(path,method='GET',body,kind='read'){
+    if(busy)return;
+    busy=true;redraw();status.textContent='Checking…';
+    try{
+      const res=await fetch(api+path,{
+        method,credentials:'include',headers:{Accept:'application/json',
+          ...(body?{'Content-Type':'application/json'}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})
+      });
+      const json=await res.json();
+      out.hidden=false;out.textContent=JSON.stringify(json,null,2);
+      status.textContent=res.ok&&json.ok?'Request succeeded':'Request blocked: '+(json.error||'unknown error');
+      if(res.ok&&json.ok&&json.reservationId&&kind==='hold'){
+        reservationId=json.reservationId;lookup.value=reservationId;
+        paymentAttemptedInSession=false;
+      }
+      if(json.released&&kind==='release')reservationId=null;
+      if(kind==='pay'){
+        // Any payment response, including network failure, blocks repeat payment in this tab.
+        // A fresh session is NOT proof of payment failure; inspect the recorded transaction.
+        paymentAttemptedInSession=true;
+        if(!(res.ok&&json.ok&&json.paymentStatus==='COMPLETED'&&json.inventoryConverted===true))
+          lastPaymentUncertain=true;
+      }
+    }catch(e){
+      status.textContent='Request failed: '+e.message;
+      if(kind==='pay'){paymentAttemptedInSession=true;lastPaymentUncertain=true;}
+    }finally{busy=false;redraw();}
+  }
+  controls.isolation.onclick=()=>send('acceptance-isolation');
+  controls.stock.onclick=()=>send('acceptance-test');
+  controls.inspect.onclick=()=>{
+    const value=lookup.value.trim();
+    if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)){
+      status.textContent='Enter an acceptance reservation UUID';return;
+    }
+    send('acceptance-status?reservationId='+encodeURIComponent(value));
+  };
+  controls.prepare.onclick=()=>{
+    if(!confirm('Create ONE synthetic Online cookie per acceptance flavor in the isolated database? This records test-only inventory movements. No physical cookies are baked and no Square payment occurs.'))return;
+    send('acceptance-test','PATCH',{confirm:'PREPARE SYNTHETIC ACCEPTANCE STOCK'});
+  };
+  controls.hold.onclick=()=>{
+    if(lastPaymentUncertain)return;
+    if(!confirm('Create an atomic reservation for three synthetic cookies in the ACCEPTANCE database only? This will not charge Square.'))return;
+    send('acceptance-test','POST',{confirm:'CREATE ISOLATED TEST HOLD'},'hold');
+  };
+  controls.release.onclick=()=>{
+    if(reservationId&&!paymentAttemptedInSession)
+      send('acceptance-test','DELETE',{reservationId},'release');
+  };
+  controls.pay.onclick=()=>{
+    if(!reservationId||paymentAttemptedInSession)return;
+    if(!confirm('Execute ONE $11 Square SANDBOX payment for this isolated hold? This records a fake Sandbox payment and converts acceptance inventory. Do not retry with a new reservation if the result is uncertain.'))return;
+    send('acceptance-payment','POST',
+      {reservationId,confirm:'CHARGE ISOLATED SQUARE SANDBOX'},'pay');
+  };
+})();
+</script></body></html>
