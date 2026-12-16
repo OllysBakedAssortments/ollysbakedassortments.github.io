@@ -24,3 +24,6 @@
 .oba-cart-pending-pack p{margin:8px 0;font-size:.9rem;line-height:1.5}
 .oba-cart-pending-pack small{display:block;line-height:1.45;margin-bottom:8px}
 .oba-cart-pending-pack button{background:transparent;border:0;text-decoration:underline;color:#69452e;cursor:pointer;padding:6px 0}
+
+/* 03D-FIX: visible unavailable and loading states. */
+.oba-pack-builder [hidden]{display:none!important}.oba-pack-builder .oba-pack-status{color:#4d3026;opacity:1;font-size:1rem}.oba-pack-sizes label:has(input:disabled){cursor:not-allowed;background:#f5efe7;color:#67564b}.oba-pack-sizes label:has(input:disabled) strong{white-space:normal}.oba-pack-builder #oba-pack-refresh{margin-top:10px}
