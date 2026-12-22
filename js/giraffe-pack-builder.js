@@ -39,7 +39,7 @@
     el('oba-pack-price').textContent=`Estimated total: ${money(sizes[size].baseCents+specialty*specialtySurchargeCents)}`;
     quoteButton.disabled=requesting||count!==required||totalStock()<required||menu.products.some(p=>(quantities.get(p.productId)||0)>stockOf(p));
     saveButton.disabled=requesting||!verified||verified.revision!==revision;
-    batchButton.disabled=saveButton.disabled||menu.packCheckoutEnabled!==true;
+    batchButton.disabled=saveButton.disabled||!window.OBA_CART?.addPlannedPack;
     flavors.replaceChildren();
     menu.products.forEach(product=>{
       const countFor=quantities.get(product.productId)||0;
@@ -50,7 +50,7 @@
       type.textContent+=stockOf(product)>0?' · Available':' · Sold out';
       detail.append(name,type);
       const stepper=document.createElement('div');stepper.className='oba-pack-stepper';
-      const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label',`Remove one ${product.name}`);minus.disabled=countFor<=0;
+      const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label',`Remove one ${product.name}`);minus.disabled=requesting||countFor<=0;
       const counter=document.createElement('output');counter.textContent=String(countFor);counter.setAttribute('aria-label',`${product.name} selected`);
       const plus=document.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label',`Add one ${product.name}`);plus.disabled=requesting||count>=required||countFor>=stockOf(product);
       minus.addEventListener('click',()=>setQuantity(product.productId,countFor-1));
@@ -64,7 +64,7 @@
   }
   root.querySelectorAll('input[name="oba-pack-size"]').forEach(input=>{
     input.addEventListener('change',()=>{
-      if(!input.checked)return;
+      if(!input.checked||requesting)return;
       size=input.value;
       // Clear selections when changing sizes to avoid silently trimming a customer's choices.
       quantities.clear();revision++;verified=null;result.hidden=true;render();
@@ -84,7 +84,7 @@
       if(!response.ok||!data.ok){result.textContent=data.error||'This pack could not be quoted. Please try again.';return;}
       if(data.available && Number.isInteger(data.quotedTotalCents))verified={revision,quotedTotalCents:data.quotedTotalCents};
       result.textContent=data.available
-        ? `Pack preview: ${money(data.quotedTotalCents)} for ${data.requiredCookies} cookies (${data.specialtyCookies} specialty). Availability checked, not reserved. ${menu.packCheckoutEnabled===true?'Add the pack to Your Batch to continue.':'Save a draft if desired; online pack checkout is not enabled.'}`
+        ? `Pack preview: ${money(data.quotedTotalCents)} for ${data.requiredCookies} cookies (${data.specialtyCookies} specialty). Availability checked, not reserved. Add an unreserved draft to Your Batch; pack payment is not part of this action.`
         : 'One or more selected flavors does not have enough Online stock. Try another combination.';
     }catch(error){
       if(revision!==requestRevision)return;
@@ -120,37 +120,16 @@
     }catch{result.hidden=false;result.textContent='Unable to save the draft in this browser.';}
   });
   batchButton.addEventListener('click',async()=>{
-    if(!menu||menu.packCheckoutEnabled!==true||requesting||!verified||verified.revision!==revision||!window.OBA_CART?.setPendingPack)return;
+    if(!menu||requesting||!verified||verified.revision!==revision||!window.OBA_CART?.addPlannedPack)return;
     requesting=true;render();
-    const currentRevision=revision;
-    const checkPayload={planningDropId:menu.planningDropId,size,
-      items:[...quantities].filter(([,q])=>q>0).map(([productId,quantity])=>({productId,quantity}))};
-    try{
-      const response=await fetch(`${api}/storefront/giraffe-packs/quote`,{
-        method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},
-        body:JSON.stringify(checkPayload),cache:'no-store'});
-      const fresh=await response.json();
-      if(currentRevision!==revision)return;
-      if(!response.ok||!fresh.ok||!fresh.available){verified=null;result.hidden=false;
-        result.textContent=fresh.error||'The weekly menu or Online stock changed. Please request a new quote.';return;}
-      if(!Number.isInteger(fresh.quotedTotalCents)||fresh.quotedTotalCents!==verified.quotedTotalCents){
-        verified=null;result.hidden=false;
-        result.textContent='The pack price changed. Review the updated price and request a new quote before adding to Your Batch.';
-        return;
-      }
-    }catch{verified=null;result.hidden=false;
-      result.textContent='Could not recheck this pack. Please request a new quote before adding to Your Batch.';return;
-    }finally{requesting=false;render();}
-    if(currentRevision!==revision||!verified||verified.revision!==revision)return;
-    const items=[...quantities].filter(([,q])=>q>0).map(([productId,quantity])=>({
-      productId,quantity,name:menu.products.find(p=>p.productId===productId)?.name||productId
-    }));
-    const success=window.OBA_CART.setPendingPack({v:1,planningDropId:menu.planningDropId,size,items});
-    result.hidden=false;
-    result.textContent=success
-      ? 'Pack added to Your Batch. Continue to checkout there to request a fresh server-side reservation when pack checkout is enabled. No payment has been made.'
-      : 'Could not add the pack preview to Your Batch in this browser.';
-    if(success)window.OBA_CART.openCartDrawer?.();
+    const items=[...quantities].filter(([,q])=>q>0).map(([productId,quantity])=>({productId,quantity,name:menu.products.find(p=>p.productId===productId)?.name||productId}));
+    try {
+      const outcome=await window.OBA_CART.addPlannedPack({v:1,planningDropId:menu.planningDropId,size,items});
+      result.hidden=false;
+      result.textContent=outcome.ok?'Pack draft added to Your Batch. Not reserved or payable.':outcome.error;
+      if(outcome.ok){quantities.clear();revision++;verified=null;}
+    } catch {result.hidden=false;result.textContent='Unable to add pack draft.';}
+    finally {requesting=false;render();}
   });
   discardButton.addEventListener('click',()=>{
     try{localStorage.removeItem(STORAGE_KEY);}catch{}displaySaved();

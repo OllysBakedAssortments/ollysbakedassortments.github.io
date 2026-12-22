@@ -993,12 +993,32 @@ async function protectReservationForCheckout() {
   function getPlanningCart() {
     return { packs: getPackDrafts().map(({planningDropId,size,items}) => ({planningDropId,size,items:items.map(({productId,quantity})=>({productId,quantity}))})), individualItems:getItems().map(({id,quantity})=>({id,quantity})) };
   }
+  // 04B.4: validate prospective drafts without creating holds or payable lines.
+  async function addPlannedPack(value) {
+    try {
+      const pack = normalizePendingPack(value);
+      if (!pack) return {ok:false,error:'Invalid pack composition.'};
+      // Never silently migrate a legacy preview: it may have a live hold.
+      if (getPendingPack()) return {ok:false,error:'Remove the existing legacy pack preview before adding draft packs.'};
+      const before = JSON.stringify(getPlanningCart());
+      const drafts = getExplicitPackDrafts();
+      if (drafts.length >= 8 || drafts.some(p=>p.planningDropId!==pack.planningDropId)) return {ok:false,error:'Pack limit reached or weekly drop changed.'};
+      const next = [...drafts,pack];
+      const payload = {...JSON.parse(before),cartId:getCartId(),packs:next.map(({planningDropId,size,items})=>({planningDropId,size,items:items.map(({productId,quantity})=>({productId,quantity}))}))};
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const data = await response.json();
+      if (getPendingPack() || before !== JSON.stringify(getPlanningCart())) return {ok:false,error:'Your batch changed. Check again.'};
+      if (!response.ok || !data.ok || data.available !== true) return {ok:false,error:data.error||'Not enough Online stock for the entire batch.'};
+      if (!setPackDrafts(next)) return {ok:false,error:'Unable to save pack draft.'};
+      return {ok:true,combinedSubtotalCents:data.combinedSubtotalCents};
+    } catch { return {ok:false,error:'Unable to validate or save pack draft.'}; }
+  }
   async function planDraftCart() {
     try {
       const payload = getPlanningCart();
       if (!payload.packs.length) return {ok:false,error:'No pack drafts selected.'};
       const snapshot = JSON.stringify(payload);
-      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:snapshot});
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,cartId:getCartId()})});
       const data = await response.json();
       if (snapshot !== JSON.stringify(getPlanningCart())) return {ok:false,error:'Cart changed; request a new plan.'};
       return response.ok ? data : {...data,ok:false};
@@ -2134,6 +2154,7 @@ async function protectReservationForCheckout() {
     setPackDrafts,
     getPlanningCart,
     planDraftCart,
+    addPlannedPack,
     removePendingPack,
 
    getCartId,

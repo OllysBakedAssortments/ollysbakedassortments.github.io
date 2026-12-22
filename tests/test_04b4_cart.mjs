@@ -1,0 +1,14 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const storage=new Map();const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+const window={addEventListener(){},dispatchEvent(){}};const document={readyState:'loading',addEventListener(){},querySelectorAll:()=>[]};
+let available=true, payload, hook;
+vm.runInNewContext(fs.readFileSync('js/cart.js','utf8'),{window,document,localStorage,CustomEvent:class{},console,crypto:{randomUUID:()=> '12345678-1234-4234-8234-123456789012'},fetch:async(url,opts)=>{assert.ok(url.endsWith('/cart-plan'));payload=JSON.parse(opts.body);hook?.();return {ok:true,json:async()=>({ok:true,available,combinedSubtotalCents:2000})};}});
+const a=window.OBA_CART,p={v:1,planningDropId:'wd-12345678-1234-1234-1234-123456789012',size:'lil',items:[{productId:'plain-jane',quantity:3}]};
+assert.equal((await a.addPlannedPack(p)).ok,true);assert.equal(payload.packs.length,1);assert.ok(payload.cartId);assert.equal(a.getPendingPack(),null);
+assert.equal((await a.addPlannedPack(p)).ok,true);assert.equal(payload.packs.length,2);assert.equal(a.getExplicitPackDrafts().length,2);
+available=false;assert.equal((await a.addPlannedPack(p)).ok,false);assert.equal(a.getExplicitPackDrafts().length,2);
+available=true;hook=()=>a.setPackDrafts([]);assert.equal((await a.addPlannedPack(p)).ok,false);hook=null;
+a.setPendingPack(p);assert.equal((await a.addPlannedPack(p)).ok,false);assert.equal(a.getExplicitPackDrafts().length,0);
+console.log('PASS: prospective aggregate planning, append, rejection, stale response, legacy isolation');

@@ -15,6 +15,8 @@
       if (root.hidden) return;
       root.append(el('h3','Unreserved pack drafts'), el('p','Planning only — not included in the payable total or reserved stock.'));
       const status = el('p',notice); status.setAttribute('role','status'); root.append(status);
+      const check=el('button','Check full draft batch price & stock'); check.type='button'; check.disabled=!packs.length;
+      check.addEventListener('click',async()=>{check.disabled=true;status.textContent='Checking…';try{const data=await cart.planDraftCart();status.textContent=data.ok&&data.available===true?`Combined preview subtotal: $${(data.combinedSubtotalCents/100).toFixed(2)}. Not reserved.`:data.error||'Insufficient Online stock.';}finally{check.disabled=false;}});root.append(check);
       const snapshot = JSON.stringify(packs);
       function apply(index, action, replacement) {
         notice = '';
