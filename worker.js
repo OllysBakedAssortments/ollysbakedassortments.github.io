@@ -8,6 +8,11 @@ const GIRAFFE_PACK_RULES = Object.freeze({version:'v1', specialtySurchargeCents:
 });
 const giraffePackSizes = () => Object.entries(GIRAFFE_PACK_RULES.sizes).map(([size,rules])=>({size,...rules}));
 const giraffePackConfig = () => ({configurationVersion:GIRAFFE_PACK_RULES.version,packSizes:giraffePackSizes(),specialtySurchargeCents:GIRAFFE_PACK_RULES.specialtySurchargeCents});
+// Phase 04C.1: shared pack arithmetic; callers validate composition and eligibility.
+const giraffePackPrice = (baseCents, specialtyCookies) => {
+  const specialtySurchargeCents = specialtyCookies * GIRAFFE_PACK_RULES.specialtySurchargeCents;
+  return {specialtySurchargeCents, totalCents: baseCents + specialtySurchargeCents};
+};
 const COOKIE_CATALOG = {
   'salted-caramel-bliss': {
     name: 'Salted Caramel Bliss',
@@ -8913,10 +8918,11 @@ if (url.pathname === '/crew/reset-password') {
           stock.set(r.productId,(stock.get(r.productId)||0)+amount);
         }
         const enough=Array.from(chosen).every(([id,qty])=>(stock.get(id)||0)>=qty);
+        const price=giraffePackPrice(selected.baseCents,specialty);
         return reply({ok:true,readOnly:true,checkoutAuthorized:false,stockReserved:false,
           configurationVersion:GIRAFFE_PACK_RULES.version,size:body.size,requiredCookies:selected.quantity,baseCents:selected.baseCents,
-          specialtyCookies:specialty,specialtySurchargeCents:specialty*GIRAFFE_PACK_RULES.specialtySurchargeCents,
-          quotedTotalCents:selected.baseCents+specialty*GIRAFFE_PACK_RULES.specialtySurchargeCents,available:enough,
+          specialtyCookies:specialty,specialtySurchargeCents:price.specialtySurchargeCents,
+          quotedTotalCents:price.totalCents,available:enough,
           items:Array.from(chosen,([productId,quantity])=>({productId,quantity,available:stock.get(productId)||0}))});
       }catch(error){console.error('Public pack quote unavailable',error);return reply({ok:false,error:'Pack quote temporarily unavailable'},503)}
     }
@@ -9035,7 +9041,7 @@ if (url.pathname === '/crew/reset-password') {
         }
         const lines=[...aggregated].map(([productId,quantity])=>({productId,quantity,available:availability.get(productId)||0}));
         const enough=lines.every(line=>line.available>=line.quantity);
-        const packTotalCents=baseCents+specialty*GIRAFFE_PACK_RULES.specialtySurchargeCents;
+        const packTotalCents=giraffePackPrice(baseCents,specialty).totalCents;
         if (createPackHold) {
           // Phase 03D.2A: Atomic multi-flavor hold + immutable pack pricing snapshot.
           // A pack hold is NOT yet payment-authorized. Legacy checkout explicitly rejects it.
@@ -9148,8 +9154,9 @@ if (url.pathname === '/crew/reset-password') {
           if(p.classification==='specialty')specialtyCount+=quantity;
           items.push({productId:id,name:p.name,quantity,classification:p.classification,priceApproved:Boolean(p.priceApproved),onlineAvailable:available,stockEnough:available>=quantity});
         }
-        const totalCents=size.baseCents+specialtyCount*GIRAFFE_PACK_RULES.specialtySurchargeCents;
-        return reply({ok:true,previewOnly:true,reservationCreated:false,checkoutAuthorized:false,configurationVersion:GIRAFFE_PACK_RULES.version,planningDropId:dropId,inventoryDropId:link?.inventoryDropId||null,size:body.size,requiredCookies:size.quantity,selectedCookies:total,baseCents:size.baseCents,specialtyCookies:specialtyCount,specialtySurchargeCents:specialtyCount*GIRAFFE_PACK_RULES.specialtySurchargeCents,provisionalTotalCents:totalCents,classificationOrPriceReviewRequired:provisional,stockSufficient,items});
+        const price=giraffePackPrice(size.baseCents,specialtyCount);
+        const totalCents=price.totalCents;
+        return reply({ok:true,previewOnly:true,reservationCreated:false,checkoutAuthorized:false,configurationVersion:GIRAFFE_PACK_RULES.version,planningDropId:dropId,inventoryDropId:link?.inventoryDropId||null,size:body.size,requiredCookies:size.quantity,selectedCookies:total,baseCents:size.baseCents,specialtyCookies:specialtyCount,specialtySurchargeCents:price.specialtySurchargeCents,provisionalTotalCents:totalCents,classificationOrPriceReviewRequired:provisional,stockSufficient,items});
       }catch(error){console.error('Crew pack preview failed',error);return reply({ok:false,error:'Giraffe Pack preview is unavailable'},503)}
     }
 
