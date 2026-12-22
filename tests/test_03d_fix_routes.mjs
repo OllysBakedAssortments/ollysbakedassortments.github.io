@@ -100,3 +100,13 @@ env.ENABLE_GIRAFFE_PACK_CHECKOUT='true';
 [status,data]=await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{pack:packs[0],individualItems:mixed.individualItems,cartId:'12345678-1234-4234-8234-123456789abc'}});assert.equal(status,409);assert.equal(data.priceMismatch,true);
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
 console.log('PASS: approved catalog pricing, client price ignored, invalid price rejection and legacy hold mismatch protection');
+// 04C.3: price fingerprint detects catalog and composition changes before writes.
+env.ENABLE_GIRAFFE_PACK_CHECKOUT='false';
+[status,data]=await req(plan,{method:'POST',body:mixed});assert.equal(status,200);const fingerprint=data.pricingFingerprint;assert.match(fingerprint,/^[a-f0-9]{64}$/);assert.equal(data.pricingSnapshot.combinedSubtotalCents,4450);
+[status,data]=await req(plan,{method:'POST',body:{...mixed,expectedPricingFingerprint:fingerprint}});assert.equal(status,200);assert.equal(data.pricingFingerprint,fingerprint);
+db.exec("UPDATE commerce_products SET unit_price_cents=400 WHERE product_id='plain-jane'");
+[status,data]=await req(plan,{method:'POST',body:{...mixed,expectedPricingFingerprint:fingerprint}});assert.equal(status,409);assert.equal(data.priceChanged,true);assert.equal(data.pricingSnapshot.combinedSubtotalCents,4300);
+env.ENABLE_GIRAFFE_PACK_CHECKOUT='true';
+[status,data]=await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{pack:packs[0],individualItems:mixed.individualItems,cartId:'12345678-1234-4234-8234-123456789abc'}});assert.equal(status,409);assert.equal(data.priceChanged,true);
+assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
+console.log('PASS: pricing fingerprint stability, stale price rejection and missing quote hold rejection');

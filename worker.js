@@ -9053,6 +9053,15 @@ if (url.pathname === '/crew/reset-password') {
         const lines=[...aggregated].map(([productId,quantity])=>({productId,quantity,available:availability.get(productId)||0}));
         const enough=lines.every(line=>line.available>=line.quantity);
         const packTotalCents=giraffePackPrice(baseCents,specialty).totalCents;
+        // 04C.3: deterministic price fingerprint, not a payment authorization.
+        const pricingSnapshot={version:GIRAFFE_PACK_RULES.version,planningDropId:pack.planningDropId,
+          inventoryDropId:menu.inventoryDropId,
+          packs:packs.map(entry=>({size:entry.size,items:entry.items.map(i=>({productId:i.productId,quantity:i.quantity,classification:permitted.get(i.productId).classification})).sort((a,b)=>a.productId.localeCompare(b.productId))})),
+          individualPricing:[...individualPricing].sort((a,b)=>a.id.localeCompare(b.id)),
+          packTotalCents,individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents};
+        const pricingFingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(pricingSnapshot)))),b=>b.toString(16).padStart(2,'0')).join('');
+        if ((createPackHold || body.expectedPricingFingerprint!==undefined) && body.expectedPricingFingerprint!==pricingFingerprint)
+          return reply({ok:false,error:'Pricing changed or a fresh quote is required. Review the updated subtotal.',priceChanged:true,pricingFingerprint,pricingSnapshot},409);
         if (createPackHold) {
           // Phase 03D.2A: Atomic multi-flavor hold + immutable pack pricing snapshot.
           // A pack hold is NOT yet payment-authorized. Legacy checkout explicitly rejects it.
@@ -9074,7 +9083,7 @@ if (url.pathname === '/crew/reset-password') {
           const expiresAt=new Date(Date.now()+(15*60+30)*1000).toISOString();
           const snapshot=JSON.stringify({size:pack.size,planningDropId:pack.planningDropId,
             items:pack.items.map(i=>({productId:i.productId,quantity:i.quantity})),
-            individualItems:body.individualItems.map(i=>({id:i.id,quantity:i.quantity}))});
+            individualItems:body.individualItems.map(i=>({id:i.id,quantity:i.quantity})),pricingFingerprint,pricingSnapshot});
           const statements=[env.OBA_DB.prepare(`INSERT INTO cart_reservations
             (reservation_id,cart_id,drop_id,status,expires_at,extension_count)
             VALUES (?,?,?,'active',?,0)`).bind(reservationId,cartId,menu.inventoryDropId,expiresAt)];
@@ -9105,7 +9114,7 @@ if (url.pathname === '/crew/reset-password') {
           available:enough,planningDropId:pack.planningDropId,inventoryDropId:menu.inventoryDropId,
           configurationVersion:GIRAFFE_PACK_RULES.version,packCount:packs.length,pack:{size:multi?null:pack.size,quantity:packQuantity,baseCents,
             specialtyCookies:specialty,totalCents:packTotalCents},
-          individualPricing,individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents,
+          pricingFingerprint,pricingSnapshot,individualPricing,individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents,
           lines});
       }catch(error){console.error('Combined cart plan unavailable',error);
         return reply({ok:false,error:'Combined cart validation temporarily unavailable'},503)}
