@@ -8953,7 +8953,7 @@ if (url.pathname === '/crew/reset-password') {
       const raw=await request.text();if(raw.length>5000)return reply({ok:false,error:'Request too large'},413);
       let body;try{body=JSON.parse(raw)}catch{return reply({ok:false,error:'Invalid JSON'},400)}
       const multi=Array.isArray(body?.packs);
-      if(multi && (createPackHold || body.pack !== undefined))return reply({ok:false,error:'Multi-pack planning only; no hold authorized'},400);
+      if(multi && (body.pack !== undefined || (createPackHold && env.ENABLE_MULTI_PACK_HOLDS !== 'true')))return reply({ok:false,error:'Multi-pack planning only; no hold authorized'},400);
       const packs=multi?body.packs:[body?.pack];
       if(!packs.length||packs.length>8)return reply({ok:false,error:'Invalid pack count'},400);
       const pack=packs[0];
@@ -9079,9 +9079,14 @@ if (url.pathname === '/crew/reset-password') {
           }
           if([...aggregated.keys()].some(id=>ambiguous.has(id)||!inventoryIdByProduct.has(id)))
             return reply({ok:false,error:'Pack inventory is not uniquely configured for this drop'},409);
+          if(multi){
+            const guard=await env.OBA_DB.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('oba_reservation_online_guard_insert','oba_multi_hold_cart_guard')`).first();
+            if(Number(guard?.n)!==2)return reply({ok:false,error:'Multi-pack reservation safeguards are not installed'},503);
+          }
           const reservationId=crypto.randomUUID();
           const expiresAt=new Date(Date.now()+(15*60+30)*1000).toISOString();
           const snapshot=JSON.stringify({size:pack.size,planningDropId:pack.planningDropId,
+            ...(multi ? {multiPack:true,packs:pricingSnapshot.packs} : {}),
             items:pack.items.map(i=>({productId:i.productId,quantity:i.quantity})),
             individualItems:body.individualItems.map(i=>({id:i.id,quantity:i.quantity})),pricingFingerprint,pricingSnapshot});
           const statements=[env.OBA_DB.prepare(`INSERT INTO cart_reservations
@@ -13221,7 +13226,7 @@ if (url.pathname === '/cart-reservation') {
         : '';
 
     const product =
-      COOKIE_CATALOG[productId];
+      Object.hasOwn(COOKIE_CATALOG,productId) ? COOKIE_CATALOG[productId] : null;
 
     if (!product) {
       return Response.json(
@@ -16474,6 +16479,7 @@ if (
               {status:409,headers:corsHeaders});
           }
           const snapshot=JSON.parse(packReservation.selection_json);
+          if(snapshot?.multiPack) return Response.json({ok:false,packCheckoutPending:true,error:'Multiple-pack payment is not enabled. Your card has not been charged.'},{status:409,headers:corsHeaders});
           const sizes=GIRAFFE_PACK_RULES.sizes;
           const selection=sizes[packReservation.pack_size];
           if (!selection || !snapshot || snapshot.size!==packReservation.pack_size ||
@@ -16537,9 +16543,11 @@ if (
 
       let subtotalCents = 0;
 
+      const checkoutSeenIds=new Set();
       for (const item of body.items) {
         const product =
-          COOKIE_CATALOG[item.id];
+          typeof item?.id==='string' && Object.hasOwn(COOKIE_CATALOG,item.id) && !checkoutSeenIds.has(item.id) ? COOKIE_CATALOG[item.id] : null;
+        if(product)checkoutSeenIds.add(item.id);
 
         if (!product) {
           return Response.json(

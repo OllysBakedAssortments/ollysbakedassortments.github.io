@@ -110,3 +110,34 @@ env.ENABLE_GIRAFFE_PACK_CHECKOUT='true';
 [status,data]=await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{pack:packs[0],individualItems:mixed.individualItems,cartId:'12345678-1234-4234-8234-123456789abc'}});assert.equal(status,409);assert.equal(data.priceChanged,true);
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
 console.log('PASS: pricing fingerprint stability, stale price rejection and missing quote hold rejection');
+// Release 2: actual multi-pack hold route with real online guard and atomic rollback.
+db.exec(`ALTER TABLE cart_reservations ADD COLUMN extension_count INTEGER DEFAULT 0;
+ALTER TABLE cart_reservation_items ADD COLUMN reservation_item_id INTEGER;
+UPDATE cart_reservation_items SET reservation_item_id=rowid;
+UPDATE cart_reservations SET cart_id='fixture-'||reservation_id;`);
+for(const file of ['phase-03d2a-pack-reservations.sql','migrations/0009_online_allocation_reservation_guard.sql','migrations/0016_multi_hold_cart_guard.sql']) db.exec(await readFile(new URL('../schema/'+file,import.meta.url),'utf8'));
+const hold='/storefront/giraffe-packs/cart-hold';
+const cid='12345678-1234-4234-8234-123456789abc';
+env.ENABLE_MULTI_PACK_HOLDS='true';
+[status,data]=await req(plan,{method:'POST',body:mixed});assert.equal(status,200);
+const request={...mixed,cartId:cid,expectedPricingFingerprint:data.pricingFingerprint};
+env.ENABLE_GIRAFFE_PACK_CHECKOUT='false';assert.equal((await req(hold,{method:'POST',body:request}))[0],409);
+env.ENABLE_GIRAFFE_PACK_CHECKOUT='true';
+[status,data]=await req(hold,{method:'POST',body:request});assert.equal(status,201);assert.equal(data.paymentEnabled,false);assert.equal(data.combinedSubtotalCents,4300);
+const rid=data.reservationId;
+assert.deepEqual(db.prepare('SELECT inventory_item_id,quantity FROM cart_reservation_items WHERE reservation_id=? ORDER BY inventory_item_id').all(rid).map(r=>[r.inventory_item_id,r.quantity]),[[1,2],[2,7],[4,2]]);
+assert.equal(JSON.parse(db.prepare('SELECT selection_json FROM giraffe_pack_reservation_details WHERE reservation_id=?').get(rid).selection_json).packs.length,2);
+assert.equal((await req(hold,{method:'POST',body:request}))[0],409);
+assert.equal((await req(hold,{method:'POST',body:{...request,cartId:'22345678-1234-4234-8234-123456789abc'}}))[0],409);
+// Expired holds cease consuming availability without changing allocations.
+db.prepare("UPDATE cart_reservations SET expires_at=datetime('now','-1 minute') WHERE reservation_id=?").run(rid);
+[status,data]=await req(hold,{method:'POST',body:request});assert.equal(status,201);
+assert.equal(db.prepare('SELECT quantity_allocated FROM inventory_allocations WHERE inventory_item_id=1 AND location_id=\'online\'').get().quantity_allocated,5);
+// Force a late line failure and verify the entire batch rolls back.
+db.prepare("UPDATE cart_reservations SET status='released' WHERE reservation_id=?").run(data.reservationId);
+db.exec("CREATE TRIGGER fixture_late_failure BEFORE INSERT ON cart_reservation_items WHEN NEW.inventory_item_id=4 BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+const before=db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n;
+const originalWarn=console.warn;
+try { console.warn=()=>{}; assert.equal((await req(hold,{method:'POST',body:request}))[0],409); } finally { console.warn=originalWarn; }
+assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,before);
+console.log('PASS: multi-pack hold, aggregate demand, disabled payment, conflict, expiry and atomic rollback');
