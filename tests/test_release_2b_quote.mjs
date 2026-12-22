@@ -1,0 +1,16 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const storage=new Map(), listeners={};
+const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+const window={addEventListener:(k,f)=>(listeners[k]??=[]).push(f),dispatchEvent:e=>(listeners[e.type]||[]).forEach(f=>f(e))};
+const document={readyState:'loading',addEventListener(){},querySelectorAll:()=>[]};
+let fingerprint='a'.repeat(64), hook;
+vm.runInNewContext(fs.readFileSync('js/cart.js','utf8'),{window,document,localStorage,CustomEvent:class{constructor(type){this.type=type}},console,crypto:{randomUUID:()=> '12345678-1234-4234-8234-123456789012'},fetch:async(url)=>{assert.ok(url.endsWith('/cart-plan'));hook?.();return {ok:true,json:async()=>({ok:true,available:true,combinedSubtotalCents:1000,pricingFingerprint:fingerprint})};}});
+const a=window.OBA_CART,p={v:1,planningDropId:'wd-12345678-1234-4234-8234-123456789012',size:'lil',items:[{productId:'plain-jane',quantity:3}]};
+a.setPackDrafts([p,p]);
+let r=await a.reviewDraftBatchQuote();assert.equal(r.ok,true);assert.equal(a.acceptDraftBatchQuote({...r.quote}),false);assert.equal(a.acceptDraftBatchQuote(r.quote),true);
+a.setPackDrafts([p]);assert.equal(a.acceptDraftBatchQuote(r.quote),false);
+fingerprint='bad';assert.equal((await a.reviewDraftBatchQuote()).ok,false);
+fingerprint='a'.repeat(64);hook=()=>a.setPackDrafts([]);assert.equal((await a.reviewDraftBatchQuote()).ok,false);
+console.log('PASS: multi-pack preview acceptance and stale quote rejection');

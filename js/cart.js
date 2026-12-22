@@ -1073,6 +1073,35 @@ async function protectReservationForCheckout() {
     acceptedPackQuote = {...quote}; return true;
   }
 
+  // Release 2B: explicit draft quote acceptance, separate from payable legacy cart.
+  function draftQuotePayload() {
+    if (getPendingPack()) return null;
+    const plan = getPlanningCart();
+    return plan.packs.length ? {...plan,cartId:getCartId()} : null;
+  }
+  async function reviewDraftBatchQuote() {
+    invalidatePackQuote();
+    const generation = quoteGeneration;
+    try {
+      const payload = draftQuotePayload();
+      if (!payload) return {ok:false,error:'No eligible saved packs.'};
+      const signature = JSON.stringify(payload);
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {
+        method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:signature});
+      const data = await response.json();
+      if (generation !== quoteGeneration || signature !== JSON.stringify(draftQuotePayload())) return {ok:false,error:'Batch changed. Review again.'};
+      if (!response.ok || !data.ok || data.available !== true || !/^[a-f0-9]{64}$/.test(data.pricingFingerprint || '') || !Number.isSafeInteger(data.combinedSubtotalCents) || data.combinedSubtotalCents <= 0) return {ok:false,error:data.error || 'No valid current batch quote.'};
+      offeredPackQuote = Object.freeze({signature,generation,fingerprint:data.pricingFingerprint,subtotalCents:data.combinedSubtotalCents,kind:'draft'});
+      return {ok:true,quote:offeredPackQuote};
+    } catch { return {ok:false,error:'Unable to review saved packs.'}; }
+  }
+  function acceptDraftBatchQuote(quote) {
+    try {
+      if (!quote || quote !== offeredPackQuote || quote.kind !== 'draft' || quote.generation !== quoteGeneration || quote.signature !== JSON.stringify(draftQuotePayload())) return false;
+      acceptedPackQuote = {...quote}; return true;
+    } catch { return false; }
+  }
+
   async function reservePendingPack() {
     const pack = getPendingPack();
     if (!pack) return {ok:false,error:'No Giraffe Pack selected.'};
@@ -2187,6 +2216,8 @@ async function protectReservationForCheckout() {
     packCheckoutReady,
     reservePendingPack,
     reviewPendingPackQuote,
+    reviewDraftBatchQuote,
+    acceptDraftBatchQuote,
     acceptPendingPackQuote,
     getPendingPack,
     setPendingPack,
