@@ -8990,7 +8990,7 @@ if (url.pathname === '/crew/reset-password') {
           return reply({ok:false,error:'Invalid individual-cookie selection'},400);
         seenIndividuals.add(item.id);
         aggregated.set(item.id,(aggregated.get(item.id)||0)+item.quantity);
-        individualCents+=product.priceCents*item.quantity;
+        
       }
       if([...aggregated.values()].some(q=>q>48))return reply({ok:false,error:'Combined flavor quantity limit exceeded'},400);
       try{
@@ -9008,7 +9008,7 @@ if (url.pathname === '/crew/reset-password') {
         if(!active || active.drop_id!==menu.inventoryDropId)
           return reply({ok:false,error:'Pack menu inventory is not the active checkout drop',dropMismatch:true},409);
         const products=await env.OBA_DB.prepare(`SELECT c.product_id AS productId,c.classification,
-          c.published,c.unit_price_approved AS approved,c.status,c.product_kind AS kind
+          c.published,c.unit_price_cents AS unitPriceCents,c.unit_price_approved AS approved,c.status,c.product_kind AS kind
           FROM commerce_weekly_drop_products w JOIN commerce_products c ON c.product_id=w.product_id
           WHERE w.drop_id=? AND w.online_enabled=1`).bind(pack.planningDropId).all();
         const permitted=new Map((products.results||[]).map(p=>[p.productId,p]));
@@ -9019,6 +9019,17 @@ if (url.pathname === '/crew/reset-password') {
             || p.kind!=='cookie' || !['regular','specialty'].includes(p.classification))
             return reply({ok:false,error:'Pack contains an unavailable or unapproved flavor'},409);
           if(p.classification==='specialty')specialty+=item.quantity;
+        }
+        const individualPricing=[];
+        for(const item of body.individualItems){
+          const p=permitted.get(item.id);
+          if(!p || Number(p.published)!==1 || Number(p.approved)!==1 || p.status!=='active' || p.kind!=='cookie' || !['regular','specialty'].includes(p.classification) || !Number.isSafeInteger(p.unitPriceCents) || p.unitPriceCents<1 || p.unitPriceCents>10000)
+            return reply({ok:false,error:'Individual cookie has no approved online price'},409);
+          if(createPackHold && p.unitPriceCents!==COOKIE_CATALOG[item.id].priceCents)
+            return reply({ok:false,error:'Individual price differs from legacy checkout; reservation unavailable',priceMismatch:true},409);
+          const lineTotalCents=p.unitPriceCents*item.quantity;
+          individualCents+=lineTotalCents;
+          individualPricing.push({id:item.id,quantity:item.quantity,unitPriceCents:p.unitPriceCents,lineTotalCents});
         }
         const rows=await env.OBA_DB.prepare(`SELECT i.product_id AS productId,i.inventory_item_id AS itemId,
           COALESCE(SUM(CASE WHEN a.status='active' AND l.status='active'
@@ -9094,7 +9105,7 @@ if (url.pathname === '/crew/reset-password') {
           available:enough,planningDropId:pack.planningDropId,inventoryDropId:menu.inventoryDropId,
           configurationVersion:GIRAFFE_PACK_RULES.version,packCount:packs.length,pack:{size:multi?null:pack.size,quantity:packQuantity,baseCents,
             specialtyCookies:specialty,totalCents:packTotalCents},
-          individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents,
+          individualPricing,individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents,
           lines});
       }catch(error){console.error('Combined cart plan unavailable',error);
         return reply({ok:false,error:'Combined cart validation temporarily unavailable'},503)}

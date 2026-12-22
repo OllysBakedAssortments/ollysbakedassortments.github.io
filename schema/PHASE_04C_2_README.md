@@ -1,0 +1,5 @@
+# Phase 04C.2 — Approved individual pricing in combined cart planning
+Replace both synchronized production Workers and the updated regression test. No migration or frontend change. Deploy only after isolated validation; keep ENABLE_GIRAFFE_PACK_CHECKOUT disabled.
+Combined planning uses the selected ready drop's online-enabled, published, active, approved cookie catalog price in integer cents. Invalid or absent prices fail closed. Client price fields are ignored. Response includes individualPricing line breakdown. Pack configuration remains v1.
+Legacy individual SKU allowlist and standalone checkout pricing remain unchanged for compatibility. Single-pack hold requests reject catalog/legacy price mismatches until settlement is reconciled in 04C.3. Newly cataloged SKUs outside the legacy allowlist are not yet supported as individual items. Staging Worker unchanged. No live verification performed.
+Run node tests/test_03d_fix_routes.mjs (Node 22+), and test_04b2_cart.mjs, test_04b3_cart.mjs, test_04b4_cart.mjs. All passed locally. Rollback: restore both prior Workers and prior test together.

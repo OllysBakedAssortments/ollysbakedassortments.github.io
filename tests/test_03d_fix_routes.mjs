@@ -82,7 +82,21 @@ assert.equal((await req(plan,{method:'POST',body:{...planBody,individualItems:[{
 assert.equal((await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{...planBody,cartId:'12345678-1234-4234-8234-123456789abc'}}))[0],400);
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
 console.log('PASS: multi-pack planning, aggregate stock, pricing, malformed composition and hold rejection');
-db.exec("INSERT INTO inventory_items VALUES(4,'plain-jane','active','active'); INSERT INTO inventory_allocations VALUES(4,'online','active',4)");
+db.exec("INSERT INTO commerce_products VALUES('plain-jane','Plain Jane','regular',1,400,1,'active','cookie','','','plain-jane',NULL); INSERT INTO commerce_weekly_drop_products VALUES('"+id+"','plain-jane',1,3); INSERT INTO inventory_items VALUES(4,'plain-jane','active','active'); INSERT INTO inventory_allocations VALUES(4,'online','active',4)");
 [status,data]=await req(plan,{method:'POST',body:{...planBody,individualItems:[{id:'plain-jane',quantity:2}]}});assert.equal(status,200);assert.equal(data.available,true);assert.equal(data.combinedSubtotalCents,4300);assert.equal(data.lines.find(x=>x.productId==='plain-jane').quantity,2);
 [status,data]=await req(plan,{method:'POST',body:{pack:packs[0],individualItems:[]}});assert.equal(status,200);assert.equal(data.pack.size,'lil');assert.equal(data.combinedSubtotalCents,1100);
 console.log('PASS: mixed individual/pack plan and legacy single-pack compatibility');
+
+const mixed={...planBody,individualItems:[{id:'plain-jane',quantity:2,priceCents:1}]};
+db.exec("UPDATE commerce_products SET unit_price_cents=475 WHERE product_id='plain-jane'");
+[status,data]=await req(plan,{method:'POST',body:mixed});assert.equal(status,200);assert.equal(data.individualTotalCents,950);assert.equal(data.combinedSubtotalCents,4450);assert.equal(data.individualPricing[0].unitPriceCents,475);
+for(const change of ["unit_price_approved=0","published=0","unit_price_cents=NULL","unit_price_cents=0","status='inactive'"]){
+ db.exec("UPDATE commerce_products SET unit_price_approved=1,published=1,unit_price_cents=475,status='active' WHERE product_id='plain-jane'");
+ db.exec("UPDATE commerce_products SET "+change+" WHERE product_id='plain-jane'");
+ assert.equal((await req(plan,{method:'POST',body:mixed}))[0],409);
+}
+db.exec("UPDATE commerce_products SET status='active' WHERE product_id='plain-jane'");
+env.ENABLE_GIRAFFE_PACK_CHECKOUT='true';
+[status,data]=await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{pack:packs[0],individualItems:mixed.individualItems,cartId:'12345678-1234-4234-8234-123456789abc'}});assert.equal(status,409);assert.equal(data.priceMismatch,true);
+assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
+console.log('PASS: approved catalog pricing, client price ignored, invalid price rejection and legacy hold mismatch protection');
