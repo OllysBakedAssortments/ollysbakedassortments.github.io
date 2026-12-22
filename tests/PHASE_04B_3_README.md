@@ -1,0 +1,4 @@
+# 04B.3 — Isolated draft management
+Replace order.html, js/cart.js, js/pack-draft-manager.js and tests/test_04b3_cart.mjs. No Worker or D1 changes. Keep pack payments disabled.
+The panel appears only for explicitly stored planning drafts; legacy pending packs remain separate. Duplicate adds one identical pack (max eight); remove deletes one; edit redistributes existing flavor quantities, requiring exact capacity. New flavors and builder integration are deferred to 04B.4. Drafts do not affect payable totals or inventory. Snapshot checks reject stale edits but are not atomic cross-tab locks.
+Local tests: node tests/test_04b3_cart.mjs; node tests/test_03d_fix_routes.mjs. Browser UI not tested. For staging-only UI testing seed valid explicit drafts using OBA_CART.setPackDrafts, then reload order.html; remove test drafts afterward. Do not use real checkout or inventory for this test.

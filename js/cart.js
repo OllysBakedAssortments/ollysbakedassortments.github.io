@@ -972,6 +972,24 @@ async function protectReservationForCheckout() {
     window.dispatchEvent(new CustomEvent('oba-pack-drafts-updated'));
     return true;
   }
+  // 04B.3: edit planning drafts only; never modify payable or held packs.
+  function getExplicitPackDrafts() {
+    return localStorage.getItem(PACK_DRAFTS_KEY) === null ? [] : getPackDrafts();
+  }
+  function mutatePackDraft(index, action, expected, replacement) {
+    try {
+      const packs = getExplicitPackDrafts();
+      if (JSON.stringify(packs) !== expected || !Number.isInteger(index) || !packs[index]) return false;
+      if (action === 'duplicate') packs.splice(index + 1, 0, packs[index]);
+      else if (action === 'remove') packs.splice(index, 1);
+      else if (action === 'edit') {
+        const next = normalizePendingPack(replacement);
+        if (!next || next.planningDropId !== packs[index].planningDropId) return false;
+        packs[index] = next;
+      } else return false;
+      return setPackDrafts(packs);
+    } catch { return false; }
+  }
   function getPlanningCart() {
     return { packs: getPackDrafts().map(({planningDropId,size,items}) => ({planningDropId,size,items:items.map(({productId,quantity})=>({productId,quantity}))})), individualItems:getItems().map(({id,quantity})=>({id,quantity})) };
   }
@@ -2111,6 +2129,8 @@ async function protectReservationForCheckout() {
     getPendingPack,
     setPendingPack,
     getPackDrafts,
+    getExplicitPackDrafts,
+    mutatePackDraft,
     setPackDrafts,
     getPlanningCart,
     planDraftCart,
