@@ -13,6 +13,26 @@
   const quantities=new Map();
   let menu=null;
   let size='lil';
+  const isPublic=root.classList.contains('public-pack-panel');
+  let publicChoice=null;
+  function renderPublic(){
+    if(!isPublic)return;
+    const key=publicChoice||size, option=sizes[key]||{quantity:{lil:3,tall:6,feast:13}[key],baseCents:{lil:1000,tall:1800,feast:4000}[key]};
+    const title={lil:'Lil Giraffe Pack',tall:'Tall Giraffe Pack',feast:'Giraffe Feast'}[key];
+    el('pack-builder-title').textContent='Build Your '+title;
+    const box=el('public-pack-box');box.replaceChildren();
+    const chosen=menu?.products?.flatMap(p=>Array.from({length:quantities.get(p.productId)||0},()=>p))||[];
+    for(let i=0;i<option.quantity;i++){const slot=document.createElement('span');slot.className='public-pack-slot';const product=chosen[i];slot.textContent=product?'🍪':'+';if(product){slot.classList.add('filled');slot.title=product.name;const path=product.imagePath;if(typeof path==='string'&&/^\/?images\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(path)&&!path.includes('..')){const img=document.createElement('img');img.src='/'+path.replace(/^\//,'');img.alt=product.name;img.addEventListener('error',()=>img.remove());slot.append(img);}}box.append(slot);}
+    el('public-pack-capacity').textContent=`${selected()} of ${option.quantity} cookies selected · Base ${money(option.baseCents)}`;
+  }
+  root.addEventListener('oba-public-size',event=>{
+    const key=event.detail;if(!isPublic||!Object.hasOwn(sizes,key)||requesting)return;
+    if(key!==size&&selected()>0&&!confirm('Change pack size and clear your current selections?'))return;
+    publicChoice=key;if(key!==size){size=key;quantities.clear();revision++;verified=null;result.hidden=true;}
+    controls.hidden=!available()||!sizes[size]||totalStock()<sizes[size].quantity;
+    if(available())status.textContent=controls.hidden?'Not enough cookies available for this pack size right now.':'Choose your cookies and check the current price before adding your pack.';
+    root.dataset.selectedSize=key;render();
+  });
   let requesting=false;
   let revision=0;
   let verified=null;
@@ -32,7 +52,8 @@
   }
   function render(){
     renderSizes();
-    if(!available())return;
+    renderPublic();
+    if(!available()||!sizes[size])return;
     const required=sizes[size].quantity,count=selected();
     el('oba-pack-progress').textContent=`${count} / ${required} selected`;
     const specialty=menu.products.reduce((sum,p)=>sum+(p.classification==='specialty'?(quantities.get(p.productId)||0):0),0);
@@ -164,7 +185,7 @@
       if(!response.ok||!data.ok)throw Error(data.error||'Unavailable');
       
       if(!Array.isArray(data.products)||!data.products.length||!data.planningDropId){
-        status.textContent='Giraffe Packs are not available for this drop yet. Individual cookies may still be available.';renderSizes();return;
+        status.textContent='Giraffe Packs are not available for this drop yet. Individual cookies may still be available.';renderSizes();renderPublic();return;
       }
       const options=data.packSizes;
       if(!Array.isArray(options)||options.length!==3||!Number.isInteger(data.specialtySurchargeCents)||data.specialtySurchargeCents<0)throw Error('Invalid pack configuration');
@@ -176,16 +197,16 @@
       for(const option of options)sizes[option.size]={quantity:option.quantity,baseCents:option.baseCents};
       specialtySurchargeCents=data.specialtySurchargeCents;
       menu=data;
-      if(totalStock()<Math.min(...Object.values(sizes).map(o=>o.quantity))){status.textContent='Not enough Online stock for a Giraffe Pack right now. Check back for restocks.';renderSizes();return;}
-      size=Object.keys(sizes).find(k=>totalStock()>=sizes[k].quantity)||'lil';
-      restoreDraft();
+      if(totalStock()<Math.min(...Object.values(sizes).map(o=>o.quantity))){status.textContent='Not enough Online stock for a Giraffe Pack right now. Check back for restocks.';renderSizes();renderPublic();return;}
+      size=publicChoice||Object.keys(sizes).find(k=>totalStock()>=sizes[k].quantity)||'lil';
+      if(!isPublic)restoreDraft();
       const radio=root.querySelector(`input[name="oba-pack-size"][value="${size}"]`);if(radio)radio.checked=true;
-      controls.hidden=false;
+      controls.hidden=isPublic&&totalStock()<sizes[size].quantity;
       el('oba-pack-disclaimer').textContent=data.packCheckoutEnabled===true?'Availability and pricing are rechecked before reservation and payment.':'Pack drafts are not reserved or payable. Online pack payments are disabled.';
-      status.textContent=data.packCheckoutEnabled===true?'Availability is a snapshot. Check your pack for current price and stock.':'Build and save your pack drafts here. Online pack checkout is not enabled.';
+      status.textContent=controls.hidden?'Not enough cookies available for this pack size right now.':data.packCheckoutEnabled===true?'Availability is a snapshot. Check your pack for current price and stock.':'Build and save your pack drafts here. Online pack checkout is not enabled.';
       render();
     }catch(error){status.textContent='The pack builder is temporarily unavailable. Refresh availability to try again.';renderSizes();}
-    finally{loading=false;}
+    finally{loading=false;renderPublic();}
   }
   el('oba-pack-refresh')?.addEventListener('click',()=>{if(selected()>0&&!confirm('Refresh availability? Unsaved selections will be cleared.'))return;init();});
   displaySaved();
