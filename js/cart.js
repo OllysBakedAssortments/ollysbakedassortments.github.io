@@ -953,6 +953,40 @@ async function protectReservationForCheckout() {
     return true;
   }
 
+  // 04B.2: isolated planning drafts, never consumed by legacy payment paths.
+  const PACK_DRAFTS_KEY = 'oba-cart-pack-drafts-v1';
+  function getPackDrafts() {
+    const raw = localStorage.getItem(PACK_DRAFTS_KEY);
+    if (raw === null) { const legacy = getPendingPack(); return legacy ? [legacy] : []; }
+    const values = JSON.parse(raw);
+    if (!Array.isArray(values) || values.length > 8) throw new Error('Invalid pack drafts');
+    const packs = values.map(normalizePendingPack);
+    if (packs.some(p => !p) || packs.some(p => p.planningDropId !== packs[0].planningDropId)) throw new Error('Invalid pack drafts');
+    return packs;
+  }
+  function setPackDrafts(values) {
+    if (!Array.isArray(values) || values.length > 8) return false;
+    const packs = values.map(normalizePendingPack);
+    if (packs.some(p => !p) || packs.some(p => p.planningDropId !== packs[0].planningDropId)) return false;
+    try { localStorage.setItem(PACK_DRAFTS_KEY, JSON.stringify(packs)); } catch { return false; }
+    window.dispatchEvent(new CustomEvent('oba-pack-drafts-updated'));
+    return true;
+  }
+  function getPlanningCart() {
+    return { packs: getPackDrafts().map(({planningDropId,size,items}) => ({planningDropId,size,items:items.map(({productId,quantity})=>({productId,quantity}))})), individualItems:getItems().map(({id,quantity})=>({id,quantity})) };
+  }
+  async function planDraftCart() {
+    try {
+      const payload = getPlanningCart();
+      if (!payload.packs.length) return {ok:false,error:'No pack drafts selected.'};
+      const snapshot = JSON.stringify(payload);
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:snapshot});
+      const data = await response.json();
+      if (snapshot !== JSON.stringify(getPlanningCart())) return {ok:false,error:'Cart changed; request a new plan.'};
+      return response.ok ? data : {...data,ok:false};
+    } catch { return {ok:false,error:'Unable to plan draft cart.'}; }
+  }
+
   /* Phase 03D.2C: pack reservation bridge. Reserved pack contents are still
      charged only by the server's immutable reservation snapshot. */
   async function packCheckoutReady() {
@@ -1980,8 +2014,12 @@ async function protectReservationForCheckout() {
     'storage',
     event => {
 
+      if (event.key === PACK_DRAFTS_KEY || event.key === null) {
+        window.dispatchEvent(new CustomEvent('oba-pack-drafts-updated'));
+        if (event.key !== null) return;
+      }
       if (
-        event.key !== STORAGE_KEY && event.key !== PENDING_PACK_KEY
+        event.key !== null && event.key !== STORAGE_KEY && event.key !== PENDING_PACK_KEY
       ) {
 
         return;
@@ -2071,6 +2109,11 @@ async function protectReservationForCheckout() {
     packCheckoutReady,
     reservePendingPack,
     getPendingPack,
+    setPendingPack,
+    getPackDrafts,
+    setPackDrafts,
+    getPlanningCart,
+    planDraftCart,
     removePendingPack,
 
    getCartId,

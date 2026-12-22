@@ -6014,10 +6014,9 @@ function startReservationTimerDisplay() {
         });
 
         const count=window.OBA_CART.count();
+        const pendingPack = window.OBA_CART.getPendingPack?.();
         cartEmptyElement.hidden=count>0 || !!pendingPack;
         clearCartButton.hidden=count===0;
-
-        const pendingPack = window.OBA_CART.getPendingPack?.();
         const heldPack = pendingPack && activePackCheckout();
         if (pendingPack) {
           const li = document.createElement('li');
