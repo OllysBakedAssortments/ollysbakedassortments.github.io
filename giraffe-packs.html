@@ -3,22 +3,45 @@
 
 <head>
 
-<!-- Google tag (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-77G7LQ1ZXP"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-
-  gtag('config', 'G-77G7LQ1ZXP');
-</script>
+<!-- Google Analytics — delayed until after initial page render -->
+  <script>
+    window.dataLayer = window.dataLayer || [];
+  
+    function gtag() {
+      dataLayer.push(arguments);
+    }
+  
+    function loadGoogleAnalytics() {
+      if (window.__obaGaLoaded) return;
+      window.__obaGaLoaded = true;
+  
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = 'https://www.googletagmanager.com/gtag/js?id=G-77G7LQ1ZXP';
+  
+      script.onload = function () {
+        gtag('js', new Date());
+        gtag('config', 'G-77G7LQ1ZXP');
+      };
+  
+      document.head.appendChild(script);
+    }
+  
+    window.addEventListener('load', function () {
+      if ('requestIdleCallback' in window) {
+        requestIdleCallback(loadGoogleAnalytics, { timeout: 3000 });
+      } else {
+        setTimeout(loadGoogleAnalytics, 1500);
+      }
+    });
+  </script>
   
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
- <title>Cookie Giraffe Packs | OBA Cookies La Mesa, CA</title>
+ <title>Build Your Giraffe Pack | OBA Cookies | La Mesa, CA</title>
 
-  <meta name="description" content="Build an OBA cookie gift box with fresh, handmade cookies baked in La Mesa, CA. Choose from the week's rotating flavors and our signature giraffe-themed boxes.">
+  <meta name="description" content="Build your own 3, 6 or 13-cookie Giraffe Pack with OBA Cookies in La Mesa, CA. Mix and match weekly flavors, subject to availability.">
   
   <link rel="canonical" href="https://ollysbakedassortments.com/giraffe-packs.html">
   
@@ -26,21 +49,25 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Olly's Baked Assortments">
   <meta property="og:title" content="Cookie Giraffe Packs | OBA Cookies">
-  <meta property="og:description" content="Build a OBA cookie gift box Giraffe Pack with fresh, handmade cookies baked in La Mesa, CA.">
+  <meta property="og:description" content="Build your own 3, 6 or 13-cookie Giraffe Pack with OBA Cookies in La Mesa, CA. Subject to weekly availability.">
   <meta property="og:url" content="https://ollysbakedassortments.com/giraffe-packs.html">
-  <meta property="og:image" content="https://ollysbakedassortments.com/images/brand/logo.jpg">
+  <meta property="og:image" content="https://ollysbakedassortments.com/images/brand/logo.png">
   
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Cookie Giraffe Packs | OBA Cookies">
   <meta name="twitter:description" content="Build a giraffe-sized OBA cookie gift box with fresh, handmade cookies baked in La Mesa, CA.">
-  <meta name="twitter:image" content="https://ollysbakedassortments.com/images/brand/logo.jpg">
+  <meta name="twitter:image" content="https://ollysbakedassortments.com/images/brand/logo.png">
   
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&amp;family=Karla:wght@400;500;700;800&amp;family=Space+Mono:wght@400;700&amp;display=swap">
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/cart.css">
-  <link rel="stylesheet" href="/css/giraffe-pack-builder.css?v=release1b">
+  <link rel="stylesheet" href="/css/giraffe-pack-builder.css?v=release2">
+  <meta name="theme-color" content="#fffaf1">
+  <link rel="icon" type="image/png" href="/images/brand/logo.png">
+  <link rel="shortcut icon" type="image/png" href="/images/brand/logo.png">
+  <link rel="apple-touch-icon" href="/images/brand/logo.png">
 </head>
 <body>
 
