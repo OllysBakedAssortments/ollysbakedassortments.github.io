@@ -62,5 +62,11 @@ assert.equal(db.prepare("SELECT unit_price_approved FROM commerce_products WHERE
 [status,data]=await req(menu);assert.equal(status,200);assert.deepEqual(data.products.map(p=>[p.productId,p.onlineAvailable]),[['a',3],['b',13]]);assert.equal(data.totalOnlineAvailable,13);
 [status,data]=await req(ready,{token:'test-crew'});assert.equal(status,200);assert.equal(data.drops[0].totalEligibleOnline,33);assert.deepEqual(data.drops[0].packSizes.map(p=>p.stockReady),[true,true,true]);
 [status,data]=await req('/storefront/giraffe-packs/quote',{method:'POST',body:{planningDropId:id,size:'lil',items:[{productId:'a',quantity:2},{productId:'b',quantity:1}]}});assert.equal(status,200);assert.equal(data.quotedTotalCents,1100);assert.equal(data.stockReserved,false);
+[status,data]=await req(menu);assert.equal(data.configurationVersion,'v1');assert.equal(data.specialtySurchargeCents,100);assert.deepEqual(data.packSizes.map(p=>[p.size,p.quantity,p.baseCents]),[['lil',3,1000],['tall',6,1800],['feast',13,4000]]);
+for(const [size,quantity,base] of [['lil',3,1000],['tall',6,1800],['feast',13,4000]]){
+  [status,data]=await req('/storefront/giraffe-packs/quote',{method:'POST',body:{planningDropId:id,size,items:[{productId:'b',quantity}]}});
+  assert.equal(status,200);assert.equal(data.configurationVersion,'v1');assert.equal(data.quotedTotalCents,base+quantity*100);
+}
+assert.equal((await req('/storefront/giraffe-packs/quote',{method:'POST',body:{planningDropId:id,size:'constructor',items:[{productId:'a',quantity:3}]}}))[0],400);
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);assert.equal(db.prepare('SELECT sum(quantity_allocated) AS n FROM inventory_allocations').get().n,164);
 console.log('PASS: actual Worker draft, mismatch, stock/holds, approval, audit, authorization, stale write, capped public stock and quote routes');
