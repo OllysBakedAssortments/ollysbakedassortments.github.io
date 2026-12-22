@@ -1036,10 +1036,50 @@ async function protectReservationForCheckout() {
     } catch { return false; }
   }
 
+  // 04C.3B: explicit, session-only acceptance for the legacy single-pack bridge.
+  let acceptedPackQuote = null;
+  let offeredPackQuote = null;
+  let quoteGeneration = 0;
+  function invalidatePackQuote() { acceptedPackQuote = null; offeredPackQuote = null; quoteGeneration++; }
+  for (const event of ['oba-cart-updated','oba-pending-pack-updated','oba-pack-drafts-updated','storage']) {
+    window.addEventListener(event, invalidatePackQuote);
+  }
+  function pendingQuotePayload() {
+    const pack = getPendingPack();
+    if (!pack || getExplicitPackDrafts().length) return null;
+    return {cartId:getCartId(),pack:{planningDropId:pack.planningDropId,size:pack.size,
+      items:pack.items.map(({productId,quantity})=>({productId,quantity}))},
+      individualItems:getItems().map(({id,quantity})=>({id,quantity}))};
+  }
+  async function reviewPendingPackQuote() {
+    invalidatePackQuote();
+    const generation = quoteGeneration;
+    try {
+      const payload = pendingQuotePayload();
+      if (!payload) return {ok:false,error:'No eligible single pack selected.'};
+      const signature = JSON.stringify(payload);
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-plan`, {
+        method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:signature});
+      const data = await response.json();
+      if (generation !== quoteGeneration || signature !== JSON.stringify(pendingQuotePayload())) return {ok:false,error:'Batch changed. Review again.'};
+      if (!response.ok || !data.ok || data.available !== true || !/^[a-f0-9]{64}$/.test(data.pricingFingerprint || '') || !Number.isSafeInteger(data.combinedSubtotalCents) || data.combinedSubtotalCents <= 0) return {ok:false,error:data.error || 'No valid current price and stock quote.'};
+      const quote = {signature,generation,fingerprint:data.pricingFingerprint,subtotalCents:data.combinedSubtotalCents};
+      offeredPackQuote = Object.freeze(quote);
+      return {ok:true,quote:offeredPackQuote};
+    } catch { return {ok:false,error:'Unable to review current pricing.'}; }
+  }
+  function acceptPendingPackQuote(quote) {
+    if (!quote || quote !== offeredPackQuote || quote.generation !== quoteGeneration || quote.signature !== JSON.stringify(pendingQuotePayload())) return false;
+    acceptedPackQuote = {...quote}; return true;
+  }
+
   async function reservePendingPack() {
     const pack = getPendingPack();
     if (!pack) return {ok:false,error:'No Giraffe Pack selected.'};
     if (!await packCheckoutReady()) return {ok:false,error:'Giraffe Pack checkout is not enabled.'};
+    const quote = acceptedPackQuote;
+    if (!quote || quote.signature !== JSON.stringify(pendingQuotePayload())) return {ok:false,error:'Review and accept the current batch price first.'};
+    invalidatePackQuote();
     const individualItems = getItems().map(({id,quantity})=>({id,quantity}));
     const snapshot = JSON.stringify({pack,individualItems});
     // The normal cookie hold cannot be reused for a pack. Release it explicitly.
@@ -1052,12 +1092,12 @@ async function protectReservationForCheckout() {
       const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-hold`, {
         method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({cartId:getCartId(),pack:{planningDropId:pack.planningDropId,
-          size:pack.size,items:pack.items.map(({productId,quantity})=>({productId,quantity}))},individualItems})
+          size:pack.size,items:pack.items.map(({productId,quantity})=>({productId,quantity}))},individualItems,expectedPricingFingerprint:quote.fingerprint})
       });
       const data = await response.json();
       if (!response.ok || !data.ok || data.reservationCreated !== true) {
         if (individualItems.length) await syncCartReservation();
-        return {ok:false,error:data.error||'Could not reserve the combined batch.'};
+        return {ok:false,priceChanged:data.priceChanged===true,error:data.priceChanged?'Pricing changed. Review and accept a fresh quote.':data.error||'Could not reserve the combined batch.'};
       }
       if (snapshot !== JSON.stringify({pack:getPendingPack(),individualItems:getItems().map(({id,quantity})=>({id,quantity}))})) {
         // The customer's selection changed during the network request: release the stale hold.
@@ -2146,6 +2186,8 @@ async function protectReservationForCheckout() {
 
     packCheckoutReady,
     reservePendingPack,
+    reviewPendingPackQuote,
+    acceptPendingPackQuote,
     getPendingPack,
     setPendingPack,
     getPackDrafts,

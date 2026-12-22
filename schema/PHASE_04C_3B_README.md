@@ -1,0 +1,2 @@
+# 04C.3B — single-pack browser quote bridge
+Review a fresh server quote, explicitly confirm subtotal, bind acceptance to current cart and submit expectedPricingFingerprint with legacy single-pack hold. Acceptance is session-only and invalidated on cart/storage events. Multi-pack drafts remain nonpayable. Keep pack checkout disabled. No Worker or schema changes. Standalone checkout pricing reconciliation and live hold tests remain outstanding. Browser confirmation is intentionally native for this incremental patch.

@@ -5881,6 +5881,17 @@ continueToCheckout.addEventListener(
           reservationTimer.scrollIntoView({behavior:'smooth',block:'center'});
           return;
         }
+        const review = await window.OBA_CART.reviewPendingPackQuote();
+        if (!review.ok || signature !== currentPackSignature()) {
+          reservationAvailabilityError = review.error || 'Your batch changed. Review again.';
+          renderReservationTimer();
+          return;
+        }
+        if (!window.confirm(`Current combined cookie and pack subtotal: $${(review.quote.subtotalCents/100).toFixed(2)} (before any applicable tax or fees). Accept this price and request a reservation?`) || !window.OBA_CART.acceptPendingPackQuote(review.quote)) {
+          reservationAvailabilityError = 'Price not accepted. No pack reservation requested.';
+          renderReservationTimer();
+          return;
+        }
         const hold = await window.OBA_CART.reservePendingPack();
         if (!hold.ok || signature !== currentPackSignature()) {
           reservationAvailabilityError = hold.error || 'Your pack changed. Please reserve it again.';
