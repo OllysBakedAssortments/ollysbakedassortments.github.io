@@ -8946,7 +8946,11 @@ if (url.pathname === '/crew/reset-password') {
       if(length>5000)return reply({ok:false,error:'Request too large'},413);
       const raw=await request.text();if(raw.length>5000)return reply({ok:false,error:'Request too large'},413);
       let body;try{body=JSON.parse(raw)}catch{return reply({ok:false,error:'Invalid JSON'},400)}
-      const pack=body?.pack;
+      const multi=Array.isArray(body?.packs);
+      if(multi && (createPackHold || body.pack !== undefined))return reply({ok:false,error:'Multi-pack planning only; no hold authorized'},400);
+      const packs=multi?body.packs:[body?.pack];
+      if(!packs.length||packs.length>8)return reply({ok:false,error:'Invalid pack count'},400);
+      const pack=packs[0];
       const cartId=(typeof body?.cartId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.cartId)) ? body.cartId : null;
       if(createPackHold && !cartId)return reply({ok:false,error:'Valid cartId required for pack hold'},400);
       if(createPackHold && env.ENABLE_GIRAFFE_PACK_CHECKOUT !== 'true')
@@ -8957,18 +8961,24 @@ if (url.pathname === '/crew/reset-password') {
         || !Array.isArray(pack.items) || pack.items.length===0 || pack.items.length>13
         || !Array.isArray(body?.individualItems) || body.individualItems.length>24)
         return reply({ok:false,error:'Invalid combined cart request'},400);
-      const aggregated=new Map(),packIds=new Set();let packQuantity=0,individualCents=0;
-      for(const item of pack.items){
-        if(!item || typeof item.productId!=='string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.productId)
-          || !Number.isInteger(item.quantity) || item.quantity<1 || item.quantity>13 || packIds.has(item.productId))
-          return reply({ok:false,error:'Invalid pack flavor selection'},400);
-        packIds.add(item.productId);packQuantity+=item.quantity;
-        aggregated.set(item.productId,item.quantity);
+      const aggregated=new Map();let packQuantity=0,individualCents=0,baseCents=0;
+      for(const entry of packs){
+        const rule=sizes[entry?.size];
+        if(!rule || entry.planningDropId!==pack.planningDropId || !Array.isArray(entry.items) || !entry.items.length || entry.items.length>13)
+          return reply({ok:false,error:'Invalid pack or mixed weekly drops'},400);
+        const ids=new Set();let count=0;
+        for(const item of entry.items){
+          if(!item || typeof item.productId!=='string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.productId) || !Number.isInteger(item.quantity) || item.quantity<1 || item.quantity>13 || ids.has(item.productId))
+            return reply({ok:false,error:'Invalid pack flavor selection'},400);
+          ids.add(item.productId);count+=item.quantity;
+          aggregated.set(item.productId,(aggregated.get(item.productId)||0)+item.quantity);
+        }
+        if(count!==rule.quantity)return reply({ok:false,error:'Wrong number of cookies for selected pack'},400);
+        packQuantity+=count;baseCents+=rule.baseCents;
       }
-      if(packQuantity!==selected.quantity)return reply({ok:false,error:'Wrong number of cookies for selected pack'},400);
       const seenIndividuals=new Set();
       for(const item of body.individualItems){
-        const product=COOKIE_CATALOG[item?.id];
+        const product=typeof item?.id==='string' && Object.hasOwn(COOKIE_CATALOG,item.id) ? COOKIE_CATALOG[item.id] : null;
         if(!product || seenIndividuals.has(item.id) || !Number.isInteger(item.quantity)
           || item.quantity<1 || item.quantity>24)
           return reply({ok:false,error:'Invalid individual-cookie selection'},400);
@@ -8997,7 +9007,7 @@ if (url.pathname === '/crew/reset-password') {
           WHERE w.drop_id=? AND w.online_enabled=1`).bind(pack.planningDropId).all();
         const permitted=new Map((products.results||[]).map(p=>[p.productId,p]));
         let specialty=0;
-        for(const item of pack.items){
+        for(const item of packs.flatMap(entry=>entry.items)){
           const p=permitted.get(item.productId);
           if(!p || Number(p.published)!==1 || Number(p.approved)!==1 || p.status!=='active'
             || p.kind!=='cookie' || !['regular','specialty'].includes(p.classification))
@@ -9025,7 +9035,7 @@ if (url.pathname === '/crew/reset-password') {
         }
         const lines=[...aggregated].map(([productId,quantity])=>({productId,quantity,available:availability.get(productId)||0}));
         const enough=lines.every(line=>line.available>=line.quantity);
-        const packTotalCents=selected.baseCents+specialty*GIRAFFE_PACK_RULES.specialtySurchargeCents;
+        const packTotalCents=baseCents+specialty*GIRAFFE_PACK_RULES.specialtySurchargeCents;
         if (createPackHold) {
           // Phase 03D.2A: Atomic multi-flavor hold + immutable pack pricing snapshot.
           // A pack hold is NOT yet payment-authorized. Legacy checkout explicitly rejects it.
@@ -9076,7 +9086,7 @@ if (url.pathname === '/crew/reset-password') {
         }
         return reply({ok:true,readOnly:true,checkoutAuthorized:false,reservationCreated:false,
           available:enough,planningDropId:pack.planningDropId,inventoryDropId:menu.inventoryDropId,
-          configurationVersion:GIRAFFE_PACK_RULES.version,pack:{size:pack.size,quantity:packQuantity,baseCents:selected.baseCents,
+          configurationVersion:GIRAFFE_PACK_RULES.version,packCount:packs.length,pack:{size:multi?null:pack.size,quantity:packQuantity,baseCents,
             specialtyCookies:specialty,totalCents:packTotalCents},
           individualTotalCents:individualCents,combinedSubtotalCents:packTotalCents+individualCents,
           lines});

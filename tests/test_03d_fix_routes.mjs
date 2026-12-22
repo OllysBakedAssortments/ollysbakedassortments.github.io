@@ -70,3 +70,19 @@ for(const [size,quantity,base] of [['lil',3,1000],['tall',6,1800],['feast',13,40
 assert.equal((await req('/storefront/giraffe-packs/quote',{method:'POST',body:{planningDropId:id,size:'constructor',items:[{productId:'a',quantity:3}]}}))[0],400);
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);assert.equal(db.prepare('SELECT sum(quantity_allocated) AS n FROM inventory_allocations').get().n,164);
 console.log('PASS: actual Worker draft, mismatch, stock/holds, approval, audit, authorization, stale write, capped public stock and quote routes');
+// Phase 04B.1: read-only multi-pack composition, no production writes.
+db.exec('ALTER TABLE cart_reservations ADD COLUMN cart_id TEXT');
+const plan='/storefront/giraffe-packs/cart-plan';
+const packs=[{planningDropId:id,size:'lil',items:[{productId:'a',quantity:2},{productId:'b',quantity:1}]},{planningDropId:id,size:'tall',items:[{productId:'b',quantity:6}]}];
+const planBody={packs,individualItems:[]};
+[status,data]=await req(plan,{method:'POST',body:planBody});assert.equal(status,200);assert.equal(data.packCount,2);assert.equal(data.combinedSubtotalCents,3500);assert.equal(data.available,true);assert.equal(data.reservationCreated,false);assert.deepEqual(data.lines.map(x=>[x.productId,x.quantity]),[['a',2],['b',7]]);
+[status,data]=await req(plan,{method:'POST',body:{...planBody,packs:[packs[0],packs[0]]}});assert.equal(status,200);assert.equal(data.available,false);
+for(const bad of [{...packs[1],planningDropId:draft},{...packs[1],items:[{productId:'b',quantity:5}]},{...packs[1],items:[{productId:'b',quantity:3},{productId:'b',quantity:3}]}])assert.equal((await req(plan,{method:'POST',body:{...planBody,packs:[packs[0],bad]}}))[0],400);
+assert.equal((await req(plan,{method:'POST',body:{...planBody,individualItems:[{id:'constructor',quantity:1}]}}))[0],400);
+assert.equal((await req('/storefront/giraffe-packs/cart-hold',{method:'POST',body:{...planBody,cartId:'12345678-1234-4234-8234-123456789abc'}}))[0],400);
+assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,2);
+console.log('PASS: multi-pack planning, aggregate stock, pricing, malformed composition and hold rejection');
+db.exec("INSERT INTO inventory_items VALUES(4,'plain-jane','active','active'); INSERT INTO inventory_allocations VALUES(4,'online','active',4)");
+[status,data]=await req(plan,{method:'POST',body:{...planBody,individualItems:[{id:'plain-jane',quantity:2}]}});assert.equal(status,200);assert.equal(data.available,true);assert.equal(data.combinedSubtotalCents,4300);assert.equal(data.lines.find(x=>x.productId==='plain-jane').quantity,2);
+[status,data]=await req(plan,{method:'POST',body:{pack:packs[0],individualItems:[]}});assert.equal(status,200);assert.equal(data.pack.size,'lil');assert.equal(data.combinedSubtotalCents,1100);
+console.log('PASS: mixed individual/pack plan and legacy single-pack compatibility');
