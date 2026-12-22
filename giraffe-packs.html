@@ -36,6 +36,7 @@
   <meta name="twitter:image" content="https://ollysbakedassortments.com/images/brand/logo.jpg">
   
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/giraffe-pack-builder.css?v=release1">
 </head>
 <body>
 
@@ -78,7 +79,7 @@
           <h3>Lil Giraffe Pack</h3>
           <p class="tier-price">$10</p>
           <p>Choose any 3 cookies from this week's flavors. A perfect just-for-me size, or a quick hello for a friend.</p>
-          <a class="btn btn-gold" href="/order.html#giraffe-pack-builder">Order This Pack</a>
+          <a class="btn btn-gold" href="#giraffe-pack-builder" data-public-pack-size="lil">Build This Pack</a>
         </div>
 
         <div class="tier tier--feature">
@@ -86,7 +87,7 @@
           <h3>Tall Giraffe Pack</h3>
           <p class="tier-price">$18</p>
           <p>Choose any 6 cookies from this week's flavors. Our most popular pack — enough to share, if you're feeling generous.</p>
-          <a class="btn btn-primary" href="/order.html#giraffe-pack-builder">Order This Pack</a>
+          <a class="btn btn-primary" href="#giraffe-pack-builder" data-public-pack-size="tall">Build This Pack</a>
         </div>
 
         <div class="tier">
@@ -94,16 +95,58 @@
           <h3>Giraffe Feast</h3>
           <p class="tier-price">$40</p>
           <p>Choose any 13 cookies from this week's flavors. Built for parties, offices, and anyone who doesn't do things halfway.</p>
-          <a class="btn btn-gold" href="/order.html#giraffe-pack-builder">Order This Pack</a>
+          <a class="btn btn-gold" href="#giraffe-pack-builder" data-public-pack-size="feast">Build This Pack</a>
         </div>
 
       </div>
 
       <div class="note-box mt-lg">
-        Mix and match any flavors from that week's lineup in our ordering builder, subject to availability. Specialty cookies add $1 each. Have a request for a custom occasion? Reach out at <a href="mailto:info@ollysbakedassortments.com" style="color:var(--brown); font-weight:700;">info@ollysbakedassortments.com</a>.
+        Mix and match any flavors from that week's lineup in the builder below, subject to availability. Specialty cookies add $1 each. Have a request for a custom occasion? Reach out at <a href="mailto:info@ollysbakedassortments.com" style="color:var(--brown); font-weight:700;">info@ollysbakedassortments.com</a>.
       </div>
     </div>
   </section>
+
+  <section class="bg-cream public-pack-section"><div class="container">
+    <div class="public-pack-layout">
+      <section class="public-pack-panel" id="giraffe-pack-builder" aria-labelledby="pack-builder-title">
+              <div class="oba-pack-builder">
+                <div class="oba-pack-builder-heading">
+                  <span class="order-step-label">Customize your box</span>
+                  <h3 id="pack-builder-title">Build a Giraffe Pack</h3>
+                  <p>Pick your size and mix this week's cookies. Specialty cookies add $1 each.</p>
+                </div>
+                <div id="oba-pack-status" class="oba-pack-status" role="status" aria-live="polite">Checking this week's Giraffe Pack flavors…</div><button type="button" class="btn" id="oba-pack-refresh">Refresh pack availability</button>
+                <fieldset class="oba-pack-sizes" id="oba-pack-sizes">
+                    <legend>Choose your pack size</legend>
+                    <label><input type="radio" name="oba-pack-size" disabled value="lil" checked> Lil Giraffe <strong>3 · $10</strong></label>
+                    <label><input type="radio" name="oba-pack-size" disabled value="tall"> Tall Giraffe <strong>6 · $18</strong></label>
+                    <label><input type="radio" name="oba-pack-size" disabled value="feast"> Giraffe Feast <strong>13 · $40</strong></label>
+                  </fieldset>
+                <div id="oba-pack-controls" hidden>
+                  <div class="oba-pack-flavors-heading"><h4>Fill your pack</h4><strong id="oba-pack-progress">0 / 3 selected</strong></div>
+                  <div id="oba-pack-flavors" class="oba-pack-flavors"></div>
+                  <div class="oba-pack-bottom">
+                    <p id="oba-pack-price" class="oba-pack-price">Estimated total: $10.00</p>
+                    <button type="button" id="oba-pack-quote" class="btn btn-gold" disabled>Check Pack &amp; Price</button>
+                    <button type="button" id="oba-pack-save" class="btn" disabled>Save Pack Draft</button>
+                    <button type="button" id="oba-pack-batch" class="btn" disabled>Add pack to Your Batch</button>
+                  </div>
+                  <p class="oba-pack-disclaimer" id="oba-pack-disclaimer">Pack builder preview only. Packs cannot be added to checkout until secure pack reservations are enabled.</p>
+                  <div id="oba-pack-quote-result" class="oba-pack-quote-result" role="status" aria-live="polite" hidden></div>
+                </div>
+                  <div id="oba-pack-saved" class="oba-pack-saved" aria-live="polite" hidden></div>
+                  <button type="button" id="oba-pack-discard" class="oba-pack-discard" hidden>Remove Saved Draft</button>
+              </div>
+            </section>
+      <aside class="oba-pack-builder public-pack-batch" aria-labelledby="public-batch-title">
+        <h2 id="public-batch-title">Your Batch</h2>
+        <p id="public-pack-cart-summary" aria-live="polite"></p>
+        <section id="pack-draft-manager" aria-label="Unreserved pack drafts" hidden></section>
+        <p>Pack drafts are saved on this device, not reserved or payable. Individual cookies can still be ordered separately.</p>
+        <a class="btn btn-primary" href="/order.html">View Your Batch</a>
+      </aside>
+    </div>
+  </div></section>
 
   <div class="trail" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -163,6 +206,9 @@
 </footer>
 
 <script src="/js/script.js"></script>
-<script src="/js/cart.js" defer></script>
+<script src="/js/cart.js?v=04c3b" defer></script>
+<script src="/js/pack-draft-manager.js?v=release1" defer></script>
+<script src="/js/giraffe-pack-builder.js?v=release1" defer></script>
+<script src="/js/public-pack-page.js?v=release1" defer></script>
 </body>
 </html>

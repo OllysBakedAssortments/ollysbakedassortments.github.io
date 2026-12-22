@@ -1,0 +1,4 @@
+# Release 1 — Public builder (storefront portion)
+Merge the four files and this README into the repository. GitHub Pages only; no Worker or database changes. Keep pack checkout disabled. Existing individual checkout is unchanged. The public page uses the same builder and draft cart as order.html. Approved menu availability is required; no test inventory is created. Photos are restricted to local images paths. Drafts are not payable or reserved. Existing draft manager editing is limited to flavors already in each pack. Standalone checkout pricing reconciliation (04C.3C) remains outstanding.
+
+Verification: five existing Node regression suites passed. Chromium navigation was blocked by environment policy; live/mobile browser acceptance remains outstanding. After deployment, verify size links, approved menu loading, quote, add draft, refresh, order-page draft visibility, removal and no payable total change. Do not alter production stock to test.

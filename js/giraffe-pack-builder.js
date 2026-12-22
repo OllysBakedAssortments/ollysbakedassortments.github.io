@@ -49,6 +49,14 @@
       const type=document.createElement('small');type.className='oba-pack-flavor-type';type.textContent=product.classification==='specialty'?`Specialty · +${money(specialtySurchargeCents)} per cookie`:'Regular cookie';
       type.textContent+=stockOf(product)>0?' · Available':' · Sold out';
       detail.append(name,type);
+      if(root.classList.contains('public-pack-panel')) {
+        const description=typeof product.description==='string'?product.description.trim():'';
+        if(description){const copy=document.createElement('p');copy.className='public-pack-description';copy.textContent=description;detail.append(copy);}
+        const path=typeof product.imagePath==='string'?product.imagePath:'';
+        if(/^\/?images\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(path)&&!path.includes('..')){
+          const image=document.createElement('img');image.src='/'+path.replace(/^\//,'');image.alt=product.name;image.loading='lazy';image.className='public-pack-photo';image.addEventListener('error',()=>image.remove());row.append(image);
+        }
+      }
       const stepper=document.createElement('div');stepper.className='oba-pack-stepper';
       const minus=document.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label',`Remove one ${product.name}`);minus.disabled=requesting||countFor<=0;
       const counter=document.createElement('output');counter.textContent=String(countFor);counter.setAttribute('aria-label',`${product.name} selected`);
@@ -173,8 +181,8 @@
       restoreDraft();
       const radio=root.querySelector(`input[name="oba-pack-size"][value="${size}"]`);if(radio)radio.checked=true;
       controls.hidden=false;
-      el('oba-pack-disclaimer').textContent=data.packCheckoutEnabled===true?'Availability and pricing are rechecked before reservation and payment.':'Pack preview only. Online pack payments are disabled.';
-      status.textContent=data.packCheckoutEnabled===true?'Availability is a snapshot. Check your pack for current price and stock.':'Pack preview only — online pack checkout is not enabled.';
+      el('oba-pack-disclaimer').textContent=data.packCheckoutEnabled===true?'Availability and pricing are rechecked before reservation and payment.':'Pack drafts are not reserved or payable. Online pack payments are disabled.';
+      status.textContent=data.packCheckoutEnabled===true?'Availability is a snapshot. Check your pack for current price and stock.':'Build and save your pack drafts here. Online pack checkout is not enabled.';
       render();
     }catch(error){status.textContent='The pack builder is temporarily unavailable. Refresh availability to try again.';renderSizes();}
     finally{loading=false;}
