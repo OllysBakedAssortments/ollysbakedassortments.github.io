@@ -141,3 +141,19 @@ const originalWarn=console.warn;
 try { console.warn=()=>{}; assert.equal((await req(hold,{method:'POST',body:request}))[0],409); } finally { console.warn=originalWarn; }
 assert.equal(db.prepare('SELECT count(*) AS n FROM cart_reservations').get().n,before);
 console.log('PASS: multi-pack hold, aggregate demand, disabled payment, conflict, expiry and atomic rollback');
+// Explicit atomic replacement of a legacy hold, never a pack or payment-linked hold.
+db.exec(`ALTER TABLE cart_reservations ADD COLUMN checkout_attempt_id TEXT;
+ALTER TABLE cart_reservations ADD COLUMN square_order_id TEXT;
+ALTER TABLE cart_reservations ADD COLUMN square_payment_id TEXT;`);
+db.prepare("INSERT INTO cart_reservations(reservation_id,cart_id,drop_id,status,expires_at) VALUES('legacy',?,'active','active',datetime('now','+10 minutes'))").run(cid);
+db.prepare("INSERT INTO cart_reservation_items(reservation_id,inventory_item_id,quantity) VALUES('legacy',2,2)").run();
+const replacement={...request,replaceReservationId:'legacy'};
+try { console.warn=()=>{}; assert.equal((await req(hold,{method:'POST',body:replacement}))[0],409); } finally { console.warn=originalWarn; }
+assert.equal(db.prepare("SELECT status FROM cart_reservations WHERE reservation_id='legacy'").get().status,'active');
+db.exec('DROP TRIGGER fixture_late_failure');
+db.exec("UPDATE cart_reservations SET checkout_attempt_id='protected' WHERE reservation_id='legacy'");
+try { console.warn=()=>{}; assert.equal((await req(hold,{method:'POST',body:replacement}))[0],409); } finally { console.warn=originalWarn; }
+db.exec("UPDATE cart_reservations SET checkout_attempt_id=NULL WHERE reservation_id='legacy'");
+[status,data]=await req(hold,{method:'POST',body:replacement});assert.equal(status,201);
+assert.equal(db.prepare("SELECT status FROM cart_reservations WHERE reservation_id='legacy'").get().status,'released');
+console.log('PASS: atomic legacy replacement, protected hold rejection and rollback');

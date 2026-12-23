@@ -1102,6 +1102,39 @@ async function protectReservationForCheckout() {
     } catch { return false; }
   }
 
+  // Explicit integration API; no automatic hold or payment from saved drafts.
+  let draftHoldInFlight = false;
+  async function reserveDraftBatch() {
+    if (draftHoldInFlight) return {ok:false,error:'Reservation request already running.'};
+    const quote = acceptedPackQuote;
+    const payload = draftQuotePayload();
+    if (!quote || quote.kind !== 'draft' || quote.signature !== JSON.stringify(payload))
+      return {ok:false,error:'Review and accept the current batch price first.'};
+    draftHoldInFlight = true;
+    try {
+      if (!await packCheckoutReady()) return {ok:false,error:'Pack reservations are disabled.'};
+      if (quote !== acceptedPackQuote || quote.signature !== JSON.stringify(draftQuotePayload()))
+        return {ok:false,error:'Batch changed. Review again.'};
+      invalidatePackQuote();
+      const generation = quoteGeneration;
+      const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-hold`, {
+        method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...payload,expectedPricingFingerprint:quote.fingerprint,
+          ...(reservationState.status === 'active' && reservationState.reservationId ? {replaceReservationId:reservationState.reservationId} : {})})});
+      const data = await response.json();
+      if (!response.ok || !data.ok || data.reservationCreated !== true)
+        return {ok:false,error:data.error || 'Reservation rejected.',priceChanged:data.priceChanged===true};
+      if (generation !== quoteGeneration || quote.signature !== JSON.stringify(draftQuotePayload()) ||
+          data.cartId !== payload.cartId || data.combinedSubtotalCents !== quote.subtotalCents ||
+          data.paymentEnabled !== false || data.checkoutAuthorized !== false || !data.reservationId ||
+          !Number.isFinite(Date.parse(data.expiresAt)))
+        return {ok:false,error:'Reservation requires reconciliation. Do not pay or retry; the hold will expire.',reconciliationRequired:true};
+      // Deliberately separate from the payable legacy reservation state.
+      return {ok:true,reservationId:data.reservationId,expiresAt:data.expiresAt,subtotalCents:data.combinedSubtotalCents,paymentEnabled:false};
+    } catch { return {ok:false,error:'Reservation outcome unknown. Do not retry until reconciled or expired.',reconciliationRequired:true}; }
+    finally { draftHoldInFlight = false; }
+  }
+
   async function reservePendingPack() {
     const pack = getPendingPack();
     if (!pack) return {ok:false,error:'No Giraffe Pack selected.'};
@@ -2218,6 +2251,7 @@ async function protectReservationForCheckout() {
     reviewPendingPackQuote,
     reviewDraftBatchQuote,
     acceptDraftBatchQuote,
+    reserveDraftBatch,
     acceptPendingPackQuote,
     getPendingPack,
     setPendingPack,

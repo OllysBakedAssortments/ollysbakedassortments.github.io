@@ -1,0 +1,18 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const storage=new Map(), listeners={};
+const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+const window={addEventListener:(k,f)=>(listeners[k]??=[]).push(f),dispatchEvent:e=>(listeners[e.type]||[]).forEach(f=>f(e))};
+const document={readyState:'loading',addEventListener(){},querySelectorAll:()=>[]};
+let fingerprint='a'.repeat(64), hook, enabled=false, holds=0;
+vm.runInNewContext(fs.readFileSync('js/cart.js','utf8'),{window,document,localStorage,CustomEvent:class{constructor(type){this.type=type}},console,crypto:{randomUUID:()=> '12345678-1234-4234-8234-123456789012'},fetch:async(url,opts)=>{if(url.endsWith('/checkout-status'))return {ok:true,json:async()=>({ok:true,packCheckoutEnabled:enabled})};if(url.endsWith('/cart-hold')){holds++;const b=JSON.parse(opts.body);assert.equal(b.expectedPricingFingerprint,fingerprint);return {ok:true,json:async()=>({ok:true,reservationCreated:true,cartId:b.cartId,reservationId:'test-hold',expiresAt:'2099-01-01T00:00:00Z',combinedSubtotalCents:1000,paymentEnabled:false,checkoutAuthorized:false})};}assert.ok(url.endsWith('/cart-plan'));hook?.();return {ok:true,json:async()=>({ok:true,available:true,combinedSubtotalCents:1000,pricingFingerprint:fingerprint})};}});
+const a=window.OBA_CART,p={v:1,planningDropId:'wd-12345678-1234-4234-8234-123456789012',size:'lil',items:[{productId:'plain-jane',quantity:3}]};
+a.setPackDrafts([p,p]);
+assert.equal((await a.reserveDraftBatch()).ok,false);
+let r=await a.reviewDraftBatchQuote();assert.equal(a.acceptDraftBatchQuote(r.quote),true);
+assert.equal((await a.reserveDraftBatch()).ok,false);assert.equal(holds,0);
+enabled=true;const result=await a.reserveDraftBatch();assert.equal(result.ok,true);assert.equal(result.paymentEnabled,false);assert.equal(holds,1);
+assert.equal((await a.reserveDraftBatch()).ok,false);assert.equal(holds,1);
+assert.equal(a.getReservationState().reservationId,null);
+console.log('PASS: explicit draft hold bridge, disabled gate, single use and payable state isolation');

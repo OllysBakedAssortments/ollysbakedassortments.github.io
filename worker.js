@@ -9070,7 +9070,9 @@ if (url.pathname === '/crew/reset-password') {
           const existing=await env.OBA_DB.prepare(`SELECT reservation_id FROM cart_reservations
             WHERE cart_id=? AND status='active' AND julianday(expires_at)>julianday('now') LIMIT 1`)
             .bind(cartId).first();
-          if(existing)return reply({ok:false,error:'This cart already has an active reservation. Release it before requesting a pack hold.',reservationConflict:true},409);
+          const replaceId = multi && typeof body.replaceReservationId === 'string' ? body.replaceReservationId : null;
+          if(existing && existing.reservation_id !== replaceId)return reply({ok:false,error:'This cart already has an active reservation.',reservationConflict:true},409);
+          if(replaceId && (!existing || existing.reservation_id !== replaceId))return reply({ok:false,error:'Existing reservation changed. Review again.',reservationConflict:true},409);
           const inventoryIdByProduct=new Map();
           const ambiguous=new Set();
           for(const r of rows.results||[]){
@@ -9089,9 +9091,16 @@ if (url.pathname === '/crew/reset-password') {
             ...(multi ? {multiPack:true,packs:pricingSnapshot.packs} : {}),
             items:pack.items.map(i=>({productId:i.productId,quantity:i.quantity})),
             individualItems:body.individualItems.map(i=>({id:i.id,quantity:i.quantity})),pricingFingerprint,pricingSnapshot});
-          const statements=[env.OBA_DB.prepare(`INSERT INTO cart_reservations
+          const statements=[];
+          if(replaceId) statements.push(env.OBA_DB.prepare(`UPDATE cart_reservations SET status='released'
+            WHERE reservation_id=? AND cart_id=? AND drop_id=? AND status='active'
+            AND julianday(expires_at)>julianday('now') AND checkout_attempt_id IS NULL
+            AND square_order_id IS NULL AND square_payment_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM giraffe_pack_reservation_details g WHERE g.reservation_id=cart_reservations.reservation_id)`)
+            .bind(replaceId,cartId,menu.inventoryDropId));
+          statements.push(env.OBA_DB.prepare(`INSERT INTO cart_reservations
             (reservation_id,cart_id,drop_id,status,expires_at,extension_count)
-            VALUES (?,?,?,'active',?,0)`).bind(reservationId,cartId,menu.inventoryDropId,expiresAt)];
+            VALUES (?,?,?,'active',?,0)`).bind(reservationId,cartId,menu.inventoryDropId,expiresAt));
           for(const [productId,quantity] of aggregated){
             statements.push(env.OBA_DB.prepare(`INSERT INTO cart_reservation_items
               (reservation_id,inventory_item_id,quantity) VALUES (?,?,?)`)
