@@ -461,6 +461,8 @@ function getReservationTimeRemaining() {
 ========================================================= */
 
 async function syncCartReservation() {
+  // Never let legacy cart synchronization overwrite a scoped draft hold.
+  if (['active','uncertain'].includes(getPackHoldRecovery()?.status)) return {ok:false,reconciliationRequired:true,error:'Release or reconcile the pack reservation first.'};
 
   const payload =
     buildReservationPayload();
