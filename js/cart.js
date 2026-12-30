@@ -1110,17 +1110,19 @@ async function protectReservationForCheckout() {
     try { const state=JSON.parse(localStorage.getItem(PACK_HOLD_KEY)||'null'); return state?.cartId===getCartId()?state:null; } catch { return null; }
   }
   function savePackHoldRecovery(state) {
-    try { localStorage.setItem(PACK_HOLD_KEY,JSON.stringify({...state,cartId:getCartId()})); return true; } catch { return false; }
+    try { const next=JSON.stringify({...state,cartId:getCartId()}); if(localStorage.getItem(PACK_HOLD_KEY)!==next) localStorage.setItem(PACK_HOLD_KEY,next); return true; } catch { return false; }
   }
   async function reconcilePackHold(action='status',reservationId) {
     if(!['status','release','renew'].includes(action)|| (action!=='status'&&!reservationId))return {ok:false,error:'Invalid lifecycle action.'};
     try {
       const cartId=getCartId();
+      const markerBefore=JSON.stringify(getPackHoldRecovery());
       const response=await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/hold-lifecycle`,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({cartId,action,reservationId})});
       const data=await response.json();
       if(cartId!==getCartId()||!response.ok||data.ok!==true||data.paymentEnabled!==false)return {ok:false,reconciliationRequired:true};
       // A status read cannot prove that a still-running creation request has finished.
       const previous=getPackHoldRecovery();
+      if (markerBefore !== JSON.stringify(previous)) return {ok:false,reconciliationRequired:true};
       if(data.reservation)savePackHoldRecovery({status:'active',...data.reservation});
       else if(previous?.status!=='uncertain'||action==='release')savePackHoldRecovery({status:'none'});
       return {ok:true,reservation:data.reservation,paymentEnabled:false};
@@ -1141,6 +1143,7 @@ async function protectReservationForCheckout() {
       if (!await packCheckoutReady()) return {ok:false,error:'Pack reservations are disabled.'};
       if (quote !== acceptedPackQuote || quote.signature !== JSON.stringify(draftQuotePayload()))
         return {ok:false,error:'Batch changed. Review again.'};
+      if (['active','uncertain'].includes(getPackHoldRecovery()?.status)) return {ok:false,reconciliationRequired:true,error:'Reconcile the existing pack hold first.'};
       invalidatePackQuote();
       const generation = quoteGeneration;
       if (!savePackHoldRecovery({status:'uncertain'})) return {ok:false,error:'Persistent recovery storage unavailable.'};

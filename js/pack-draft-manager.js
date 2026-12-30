@@ -9,13 +9,17 @@
     let busy = false;
     let enabled = false;
     let lifecycle = null;
+    let refreshing = false;
     async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
       enabled = await cart.packCheckoutReady();
       if (enabled || cart.getPackHoldRecovery()?.status === 'active' || cart.getPackHoldRecovery()?.status === 'uncertain') {
         const result = await cart.reconcilePackHold();
         lifecycle = result.ok ? result.reservation : null;
       }
-      render();
+      } finally { refreshing = false; render(); }
     }
     async function run(action) {
       if (busy) return;
@@ -89,8 +93,18 @@
       });
     }
     for(const event of ['oba-pack-drafts-updated','oba-cart-updated','oba-pending-pack-updated','storage']) window.addEventListener(event,()=>{notice='';render();});
+    // Poll only recorded holds; never create or extend inventory automatically.
+    const reconcileRecorded = () => {
+      if (!busy && !refreshing && ['active','uncertain'].includes(cart.getPackHoldRecovery()?.status)) refresh().catch(()=>{});
+    };
+    window.addEventListener('storage', e => {
+      if (e.key === 'oba-pack-hold-recovery-v1' || e.key === null) { lifecycle = null; reconcileRecorded(); }
+    });
+    window.addEventListener('online', reconcileRecorded);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reconcileRecorded(); });
+    window.setInterval(() => { if (!document.hidden) reconcileRecorded(); }, 15000);
     render();
-    refresh();
+    refresh().catch(()=>{});
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
 })();
