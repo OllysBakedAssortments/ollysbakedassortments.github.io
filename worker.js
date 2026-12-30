@@ -9070,7 +9070,7 @@ if (url.pathname === '/crew/reset-password') {
           const existing=await env.OBA_DB.prepare(`SELECT reservation_id FROM cart_reservations
             WHERE cart_id=? AND status='active' AND julianday(expires_at)>julianday('now') LIMIT 1`)
             .bind(cartId).first();
-          const replaceId = multi && typeof body.replaceReservationId === 'string' ? body.replaceReservationId : null;
+          const replaceId = typeof body.replaceReservationId === 'string' ? body.replaceReservationId : null;
           if(existing && existing.reservation_id !== replaceId)return reply({ok:false,error:'This cart already has an active reservation.',reservationConflict:true},409);
           if(replaceId && (!existing || existing.reservation_id !== replaceId))return reply({ok:false,error:'Existing reservation changed. Review again.',reservationConflict:true},409);
           const inventoryIdByProduct=new Map();
@@ -9081,7 +9081,7 @@ if (url.pathname === '/crew/reset-password') {
           }
           if([...aggregated.keys()].some(id=>ambiguous.has(id)||!inventoryIdByProduct.has(id)))
             return reply({ok:false,error:'Pack inventory is not uniquely configured for this drop'},409);
-          if(multi){
+          if(multi || replaceId){
             const guard=await env.OBA_DB.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('oba_reservation_online_guard_insert','oba_multi_hold_cart_guard')`).first();
             if(Number(guard?.n)!==2)return reply({ok:false,error:'Multi-pack reservation safeguards are not installed'},503);
           }

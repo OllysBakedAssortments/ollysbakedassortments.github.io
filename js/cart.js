@@ -1135,47 +1135,38 @@ async function protectReservationForCheckout() {
     finally { draftHoldInFlight = false; }
   }
 
+  let pendingHoldInFlight = false;
   async function reservePendingPack() {
-    const pack = getPendingPack();
-    if (!pack) return {ok:false,error:'No Giraffe Pack selected.'};
-    if (!await packCheckoutReady()) return {ok:false,error:'Giraffe Pack checkout is not enabled.'};
+    if (pendingHoldInFlight) return {ok:false,error:'Reservation request already running.'};
     const quote = acceptedPackQuote;
-    if (!quote || quote.signature !== JSON.stringify(pendingQuotePayload())) return {ok:false,error:'Review and accept the current batch price first.'};
-    invalidatePackQuote();
-    const individualItems = getItems().map(({id,quantity})=>({id,quantity}));
-    const snapshot = JSON.stringify({pack,individualItems});
-    // The normal cookie hold cannot be reused for a pack. Release it explicitly.
-    // If the new hold fails, attempt to restore the original cookie hold.
-    const old = await fetch(CART_RELEASE_ENDPOINT, {method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({cartId:getCartId()})});
-    if (!old.ok) return {ok:false,error:'Could not release the existing cookie hold.'};
-    clearReservationState();
+    const payload = pendingQuotePayload();
+    if (!payload || !quote || quote.kind === 'draft' || quote.signature !== JSON.stringify(payload))
+      return {ok:false,error:'Review and accept the current batch price first.'};
+    pendingHoldInFlight = true;
     try {
+      if (!await packCheckoutReady()) return {ok:false,error:'Giraffe Pack checkout is not enabled.'};
+      if (quote !== acceptedPackQuote || quote.signature !== JSON.stringify(pendingQuotePayload()))
+        return {ok:false,error:'Batch changed. Review again.'};
+      invalidatePackQuote();
+      const generation = quoteGeneration;
       const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-hold`, {
         method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({cartId:getCartId(),pack:{planningDropId:pack.planningDropId,
-          size:pack.size,items:pack.items.map(({productId,quantity})=>({productId,quantity}))},individualItems,expectedPricingFingerprint:quote.fingerprint})
-      });
+        body:JSON.stringify({...payload,expectedPricingFingerprint:quote.fingerprint,
+          ...(reservationState.status === 'active' && reservationState.reservationId ? {replaceReservationId:reservationState.reservationId} : {})})});
       const data = await response.json();
-      if (!response.ok || !data.ok || data.reservationCreated !== true) {
-        if (individualItems.length) await syncCartReservation();
-        return {ok:false,priceChanged:data.priceChanged===true,error:data.priceChanged?'Pricing changed. Review and accept a fresh quote.':data.error||'Could not reserve the combined batch.'};
-      }
-      if (snapshot !== JSON.stringify({pack:getPendingPack(),individualItems:getItems().map(({id,quantity})=>({id,quantity}))})) {
-        // The customer's selection changed during the network request: release the stale hold.
-        await fetch(CART_RELEASE_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({cartId:getCartId()})});
-        clearReservationState();
-        if (getItems().length) await syncCartReservation();
-        return {ok:false,error:'Your batch changed during reservation. Please try again.'};
-      }
+      if (response.status >= 500 || data.reservationVerificationFailed)
+        return {ok:false,reconciliationRequired:true,error:'Reservation outcome uncertain. Do not pay or retry until reconciled or expired.'};
+      if (!response.ok || !data.ok || data.reservationCreated !== true)
+        return {ok:false,priceChanged:data.priceChanged===true,error:data.error || 'Reservation rejected.'};
+      if (generation !== quoteGeneration || quote.signature !== JSON.stringify(pendingQuotePayload()) ||
+          data.cartId !== payload.cartId || data.combinedSubtotalCents !== quote.subtotalCents ||
+          !data.reservationId || !Number.isFinite(Date.parse(data.expiresAt)))
+        return {ok:false,reconciliationRequired:true,error:'Reservation requires reconciliation. Do not pay or retry.'};
       updateReservationState({reservationId:data.reservationId,expiresAt:data.expiresAt,status:'active'});
       window.dispatchEvent(new CustomEvent('oba-reservation-updated',{detail:{reservation:{...reservationState}}}));
       return {ok:true,data};
-    } catch {
-      if (individualItems.length) await syncCartReservation();
-      return {ok:false,error:'Could not reach the reservation service.'};
-    }
+    } catch { return {ok:false,reconciliationRequired:true,error:'Reservation outcome unknown. Do not pay or retry until reconciled or expired.'}; }
+    finally { pendingHoldInFlight = false; }
   }
 
   /* =========================================================
