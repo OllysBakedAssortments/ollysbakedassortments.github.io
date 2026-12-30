@@ -1102,6 +1102,29 @@ async function protectReservationForCheckout() {
     } catch { return false; }
   }
 
+  // Shared recovery marker is advisory; only the server confirms active holds.
+  const PACK_HOLD_KEY = 'oba-pack-hold-recovery-v1';
+  function getPackHoldRecovery() {
+    try { const state=JSON.parse(localStorage.getItem(PACK_HOLD_KEY)||'null'); return state?.cartId===getCartId()?state:null; } catch { return null; }
+  }
+  function savePackHoldRecovery(state) {
+    try { localStorage.setItem(PACK_HOLD_KEY,JSON.stringify({...state,cartId:getCartId()})); return true; } catch { return false; }
+  }
+  async function reconcilePackHold(action='status',reservationId) {
+    if(!['status','release','renew'].includes(action)|| (action!=='status'&&!reservationId))return {ok:false,error:'Invalid lifecycle action.'};
+    try {
+      const cartId=getCartId();
+      const response=await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/hold-lifecycle`,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({cartId,action,reservationId})});
+      const data=await response.json();
+      if(cartId!==getCartId()||!response.ok||data.ok!==true||data.paymentEnabled!==false)return {ok:false,reconciliationRequired:true};
+      // A status read cannot prove that a still-running creation request has finished.
+      const previous=getPackHoldRecovery();
+      if(data.reservation)savePackHoldRecovery({status:'active',...data.reservation});
+      else if(previous?.status!=='uncertain'||action==='release')savePackHoldRecovery({status:'none'});
+      return {ok:true,reservation:data.reservation,paymentEnabled:false};
+    } catch { return {ok:false,reconciliationRequired:true}; }
+  }
+
   // Explicit integration API; no automatic hold or payment from saved drafts.
   let draftHoldInFlight = false;
   async function reserveDraftBatch() {
@@ -1110,6 +1133,7 @@ async function protectReservationForCheckout() {
     const payload = draftQuotePayload();
     if (!quote || quote.kind !== 'draft' || quote.signature !== JSON.stringify(payload))
       return {ok:false,error:'Review and accept the current batch price first.'};
+    if (['active','uncertain'].includes(getPackHoldRecovery()?.status)) return {ok:false,reconciliationRequired:true,error:'Reconcile the existing pack hold first.'};
     draftHoldInFlight = true;
     try {
       if (!await packCheckoutReady()) return {ok:false,error:'Pack reservations are disabled.'};
@@ -1117,18 +1141,23 @@ async function protectReservationForCheckout() {
         return {ok:false,error:'Batch changed. Review again.'};
       invalidatePackQuote();
       const generation = quoteGeneration;
+      if (!savePackHoldRecovery({status:'uncertain'})) return {ok:false,error:'Persistent recovery storage unavailable.'};
       const response = await fetch(`${RESERVATION_API_BASE}/storefront/giraffe-packs/cart-hold`, {
         method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({...payload,expectedPricingFingerprint:quote.fingerprint,
           ...(reservationState.status === 'active' && reservationState.reservationId ? {replaceReservationId:reservationState.reservationId} : {})})});
       const data = await response.json();
-      if (!response.ok || !data.ok || data.reservationCreated !== true)
+      if (!response.ok || !data.ok || data.reservationCreated !== true) {
+        if (response.status >= 500 || data.reservationVerificationFailed) return {ok:false,reconciliationRequired:true};
+        savePackHoldRecovery({status:'none'});
         return {ok:false,error:data.error || 'Reservation rejected.',priceChanged:data.priceChanged===true};
+      }
       if (generation !== quoteGeneration || quote.signature !== JSON.stringify(draftQuotePayload()) ||
           data.cartId !== payload.cartId || data.combinedSubtotalCents !== quote.subtotalCents ||
           data.paymentEnabled !== false || data.checkoutAuthorized !== false || !data.reservationId ||
           !Number.isFinite(Date.parse(data.expiresAt)))
         return {ok:false,error:'Reservation requires reconciliation. Do not pay or retry; the hold will expire.',reconciliationRequired:true};
+      savePackHoldRecovery({status:'active',reservationId:data.reservationId,expiresAt:data.expiresAt});
       // Deliberately separate from the payable legacy reservation state.
       return {ok:true,reservationId:data.reservationId,expiresAt:data.expiresAt,subtotalCents:data.combinedSubtotalCents,paymentEnabled:false};
     } catch { return {ok:false,error:'Reservation outcome unknown. Do not retry until reconciled or expired.',reconciliationRequired:true}; }
@@ -2243,6 +2272,8 @@ async function protectReservationForCheckout() {
     reviewDraftBatchQuote,
     acceptDraftBatchQuote,
     reserveDraftBatch,
+    getPackHoldRecovery,
+    reconcilePackHold,
     acceptPendingPackQuote,
     getPendingPack,
     setPendingPack,

@@ -1,0 +1,5 @@
+# Release 2B — Scoped lifecycle foundation
+
+Adds POST /storefront/giraffe-packs/hold-lifecycle with cart-scoped status and exact-reservation release/renew. Renewal is explicit, once, in the final 30 seconds, extending 15 minutes. Protected payment-linked reservations cannot be changed by this route. Browser draft hold creation records an advisory localStorage recovery marker before sending; status reconciliation never authorizes payment. An uncertain marker with no server hold remains blocked because a request could still be in flight. No automatic retry or automatic renewal. Existing legacy paths unchanged.
+
+Staging only: merge files, do not deploy production Worker or execute migration 0016 or enable pack flags. Eight existing Node suites pass including added SQLite route checks. No live D1 or browser testing. Customer controls, automatic release, full cross-tab race coordination, legacy recovery and standalone pricing remain open. Recovery marker is not a distributed lock. No inventory or payment configuration changes.

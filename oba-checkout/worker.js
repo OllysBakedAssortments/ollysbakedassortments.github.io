@@ -8936,6 +8936,32 @@ if (url.pathname === '/crew/reset-password') {
       return Response.json({ok:true,packCheckoutEnabled:env.ENABLE_GIRAFFE_PACK_CHECKOUT === 'true'}, {headers});
     }
 
+    // Scoped lifecycle: never mutate a different or payment-linked reservation.
+    if (url.pathname === '/storefront/giraffe-packs/hold-lifecycle') {
+      const headers={...corsHeaders,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+      const reply=(data,status=200)=>Response.json(data,{status,headers});
+      if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
+      if(request.method!=='POST')return reply({ok:false,error:'Method Not Allowed'},405);
+      if(!['https://ollysbakedassortments.com','https://www.ollysbakedassortments.com',url.origin].includes(request.headers.get('Origin')))return reply({ok:false,error:'Origin not allowed'},403);
+      let body;try{const raw=await request.text();if(raw.length>1000)return reply({ok:false,error:'Request too large'},413);body=JSON.parse(raw)}catch{return reply({ok:false,error:'Invalid JSON'},400)}
+      const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const {cartId,reservationId,action}=body||{};
+      if(typeof cartId!=='string'||!uuid.test(cartId)||!['status','release','renew'].includes(action)|| (action!=='status'&&(typeof reservationId!=='string'||!uuid.test(reservationId))))return reply({ok:false,error:'Invalid lifecycle request'},400);
+      try {
+        const active=()=>env.OBA_DB.prepare(`SELECT r.reservation_id AS reservationId,strftime('%Y-%m-%dT%H:%M:%fZ',r.expires_at) AS expiresAt,r.extension_count AS extensionCount,
+          CASE WHEN r.checkout_attempt_id IS NOT NULL OR r.square_order_id IS NOT NULL OR r.square_payment_id IS NOT NULL THEN 1 ELSE 0 END AS protected
+          FROM cart_reservations r JOIN giraffe_pack_reservation_details g ON g.reservation_id=r.reservation_id
+          WHERE r.cart_id=? AND r.status='active' AND julianday(r.expires_at)>julianday('now') LIMIT 1`).bind(cartId).first();
+        if(action==='status')return reply({ok:true,reservation:await active(),paymentEnabled:false});
+        if(action==='renew'&&env.ENABLE_GIRAFFE_PACK_CHECKOUT!=='true')return reply({ok:false,error:'Renewal disabled'},409);
+        const change=action==='release'?"status='released'":"expires_at=datetime(expires_at,'+15 minutes'),extension_count=extension_count+1";
+        const renewal=action==='renew'?"AND extension_count=0 AND (julianday(expires_at)-julianday('now'))*86400<=30":"";
+        const result=await env.OBA_DB.prepare(`UPDATE cart_reservations SET ${change} WHERE cart_id=? AND reservation_id=? AND status='active' AND julianday(expires_at)>julianday('now') AND checkout_attempt_id IS NULL AND square_order_id IS NULL AND square_payment_id IS NULL AND EXISTS (SELECT 1 FROM giraffe_pack_reservation_details g WHERE g.reservation_id=cart_reservations.reservation_id) ${renewal}`).bind(cartId,reservationId).run();
+        const changed=result.meta?.changes===1;
+        return reply({ok:changed,reservation:await active(),paymentEnabled:false},changed?200:409);
+      }catch(error){console.error('Pack lifecycle unavailable',error);return reply({ok:false,error:'Lifecycle outcome uncertain'},503)}
+    }
+
     // PHASE 03D.1B: Server-authoritative combined-cart preflight.
     // This is a contract/stock readiness check, NOT a hold or payment authorization.
     // The existing /cart-reservation and /checkout routes remain unchanged.

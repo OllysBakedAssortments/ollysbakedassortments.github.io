@@ -157,3 +157,18 @@ db.exec("UPDATE cart_reservations SET checkout_attempt_id=NULL WHERE reservation
 [status,data]=await req(hold,{method:'POST',body:replacement});assert.equal(status,201);
 assert.equal(db.prepare("SELECT status FROM cart_reservations WHERE reservation_id='legacy'").get().status,'released');
 console.log('PASS: atomic legacy replacement, protected hold rejection and rollback');
+const lifecycle='/storefront/giraffe-packs/hold-lifecycle';
+const packRid=data.reservationId;
+const life=(action,reservationId=packRid,cartId=cid)=>req(lifecycle,{method:'POST',body:{action,reservationId,cartId}});
+assert.equal((await life('status'))[1].reservation.reservationId,packRid);
+assert.equal((await life('renew'))[0],409);
+assert.equal((await life('release',packRid,'22345678-1234-4234-8234-123456789abc'))[0],409);
+db.prepare("UPDATE cart_reservations SET expires_at=datetime('now','+20 seconds') WHERE reservation_id=?").run(packRid);
+assert.equal((await life('renew'))[0],200);
+assert.equal((await life('renew'))[0],409);
+db.prepare("UPDATE cart_reservations SET checkout_attempt_id='protected' WHERE reservation_id=?").run(packRid);
+assert.equal((await life('release'))[0],409);
+db.prepare("UPDATE cart_reservations SET checkout_attempt_id=NULL WHERE reservation_id=?").run(packRid);
+assert.equal((await life('release'))[0],200);
+assert.equal((await life('status'))[1].reservation,null);
+console.log('PASS: scoped pack lifecycle status, renewal and release');
